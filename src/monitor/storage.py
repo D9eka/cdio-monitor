@@ -26,15 +26,24 @@ class BlobStore:
             self._write_atomic(target, lambda f: f.write(data))
         return sha, target
 
-    def put_file(self, src: Path) -> tuple[str, Path]:
-        """Копирует файл в хранилище потоково: годится и для многогигабайтного видео."""
-        h = hashlib.sha256()
-        with src.open("rb") as f:
-            while block := f.read(_CHUNK):
-                h.update(block)
-        sha = h.hexdigest()
+    def put_file(self, src: Path, move: bool = False) -> tuple[str, Path]:
+        """Кладёт файл в хранилище, хеш считается потоково: годится и для многогигабайтного видео.
+
+        move=True — временный файл переносится, а не копируется (или удаляется, если такой уже есть).
+        """
+        sha = file_sha256(src)
         target = self.path_for(sha)
-        if not target.exists():
+        if target.exists():
+            if move:
+                src.unlink()
+        elif move:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.replace(src, target)
+            except OSError:  # другой диск: переносим копированием
+                self._write_atomic(target, lambda f: _copy(src, f))
+                src.unlink()
+        else:
             self._write_atomic(target, lambda f: _copy(src, f))
         return sha, target
 
@@ -55,6 +64,14 @@ class BlobStore:
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
+
+
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while block := f.read(_CHUNK):
+            h.update(block)
+    return h.hexdigest()
 
 
 def _copy(src: Path, dst: BinaryIO) -> None:

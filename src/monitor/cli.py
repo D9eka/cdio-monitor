@@ -145,6 +145,44 @@ def import_telegram_export(
 
 
 @app.command()
+def resolve(
+    kind: str = typer.Argument(..., metavar="KIND", help="Тип ссылок, например yadisk"),
+    recheck: bool = typer.Option(False, "--recheck", help="Перепроверить уже раскрытые ссылки на обновления"),
+) -> None:
+    """Раскрыть ссылки из сообщений: скачать файлы, распаковать архивы, найти обновления."""
+    from monitor.db import make_session_factory, upgrade_db
+    from monitor.resolvers import resolve_links
+
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    settings = get_settings()
+    upgrade_db(settings.database_url)
+    try:
+        report = asyncio.run(resolve_links(kind, make_session_factory(), settings, recheck=recheck))
+    except KeyError as exc:
+        _fail(str(exc.args[0]))
+
+    if not report.links:
+        typer.echo(f"Ссылок типа {kind} для обработки нет")
+        return
+    names = {"resolved": "раскрыто", "no_access": "нет доступа", "failed": "ошибка"}
+    typer.echo("Ссылки: " + ", ".join(f"{names.get(k, k)} {v}" for k, v in report.links.items()))
+    events = {"added": "новых", "updated": "обновлено", "renamed": "переименовано",
+              "removed": "удалено", "restored": "вернулось"}
+    if report.stats.events:
+        typer.echo("Документы: " + ", ".join(f"{events.get(k, k)} {v}" for k, v in report.stats.events.items()))
+    else:
+        typer.echo("Документы: изменений нет")
+    typer.echo(
+        f"Скачано файлов: {report.stats.downloaded_files} ({report.stats.downloaded_bytes / 1024 / 1024:.1f} МБ)"
+    )
+    problems = {k: v for k, v in report.stats.statuses.items() if k != "stored"}
+    if problems:
+        typer.secho(f"Не скачано или не распаковано: {problems}", fg=typer.colors.YELLOW)
+    for err in report.errors:
+        typer.secho(err, fg=typer.colors.YELLOW)
+
+
+@app.command()
 def version() -> None:
     """Показать версию."""
     from importlib.metadata import version as v

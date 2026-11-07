@@ -149,8 +149,9 @@ class Link(Base):
     item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), index=True)
     url: Mapped[str] = mapped_column(String(2048))
     kind: Mapped[str] = mapped_column(String(20), index=True)  # yadisk / elearn / bbb / tolk / video / other
-    status: Mapped[str] = mapped_column(String(20), default="new")  # new / resolved / failed
+    status: Mapped[str] = mapped_column(String(20), default="new")  # new / resolved / no_access / failed
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(Text)
 
     item: Mapped[Item] = relationship(back_populates="links")
 
@@ -172,24 +173,62 @@ class Blob(Base):
 
 
 class Artifact(Base):
-    """Логический документ: файл, запись пары, файл внутри архива, вложение сообщения."""
+    """Документ = конкретное место: файл в папке Диска, вложение в сообщении, файл внутри архива.
+
+    Содержимое хранится отдельно (blobs): два места с одинаковыми байтами ссылаются на один блоб,
+    но обновляются независимо. «Одинаковые документы» — это документы с одним текущим blob_id.
+    """
 
     __tablename__ = "artifacts"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    kind: Mapped[str] = mapped_column(String(20))  # document / photo / video / audio / voice / folder / ...
+    # Ключ места в источнике, например yadisk:<resource_id>; не меняется при переименовании
+    external_key: Mapped[str | None] = mapped_column(String(512), unique=True)
+    kind: Mapped[str] = mapped_column(String(20))  # document / photo / video / audio / voice / folder / archive
     title: Mapped[str | None] = mapped_column(String(1024))
     mime: Mapped[str | None] = mapped_column(String(255))
     size: Mapped[int | None] = mapped_column(BigInteger)
     blob_id: Mapped[int | None] = mapped_column(ForeignKey("blobs.id"), index=True)
     parent_id: Mapped[int | None] = mapped_column(ForeignKey("artifacts.id"))  # архив или папка
     course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id"), index=True)
-    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending / stored / failed / skipped
+    # pending / stored / too_large / needs_password / unsupported / failed
+    status: Mapped[str] = mapped_column(String(20), default="pending")
     modified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Место исчезло из источника (файл удалили, ссылку закрыли). Сам документ не удаляется
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     meta_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     sources: Mapped[list["ArtifactSource"]] = relationship(back_populates="artifact")
+
+
+class ArtifactVersion(Base):
+    """История содержимого документа. artifacts.blob_id указывает на последнюю версию."""
+
+    __tablename__ = "artifact_versions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    artifact_id: Mapped[int] = mapped_column(ForeignKey("artifacts.id"), index=True)
+    blob_id: Mapped[int] = mapped_column(ForeignKey("blobs.id"))
+    sha256: Mapped[str] = mapped_column(String(64))
+    size: Mapped[int | None] = mapped_column(BigInteger)
+    modified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ArtifactEvent(Base):
+    """Лента изменений документов: added / updated / renamed / removed / restored.
+
+    Отсюда бот и дайджест узнают, что нового, а нормализация, что нужно переобработать.
+    """
+
+    __tablename__ = "artifact_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    artifact_id: Mapped[int] = mapped_column(ForeignKey("artifacts.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    details_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
 
 class ArtifactSource(Base):

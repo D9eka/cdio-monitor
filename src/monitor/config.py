@@ -21,6 +21,13 @@ class Settings(BaseSettings):
 
     data_dir: Path = Path("data")
 
+    # Файлы больше лимита не скачиваются (статус too_large)
+    download_max_mb: int = 500
+    # Защита от zip-бомб: суммарный распакованный размер, число файлов, вложенность архивов
+    archive_max_total_mb: int = 2048
+    archive_max_files: int = 5000
+    archive_max_depth: int = 3
+
     llm_base_url: str | None = None
     llm_api_key: str | None = None
     llm_model: str | None = None
@@ -28,6 +35,10 @@ class Settings(BaseSettings):
     @property
     def blobs_dir(self) -> Path:
         return self.data_dir / "blobs"
+
+    @property
+    def tmp_dir(self) -> Path:
+        return self.data_dir / "tmp"
 
 
 @lru_cache
