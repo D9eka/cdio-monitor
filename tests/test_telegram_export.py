@@ -11,6 +11,7 @@ from monitor.connectors.telegram import TelegramConnector
 from monitor.connectors.telegram_export import (
     api_chat_id,
     bare_chat_id,
+    export_message_to_raw,
     import_export,
     load_export,
 )
@@ -66,6 +67,12 @@ def test_load_export_fields():
     assert voice.meta["export_path"].startswith("voice_messages/")
     [photo] = by_id["206"].attachments
     assert (photo.kind, photo.size, photo.meta["width"]) == ("photo", 120000, 1280)
+
+
+def test_reply_to_other_chat_is_ignored():
+    m = {"id": 1, "type": "message", "date_unixtime": "1792487700", "text": "ok",
+         "reply_to_message_id": 77, "reply_to_peer_id": "channel555"}
+    assert export_message_to_raw(m, 1234567890, "private_supergroup").reply_to_external_id is None
 
 
 def test_not_a_chat_export(tmp_path):

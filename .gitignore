@@ -5,6 +5,8 @@
 
 # Данные: БД, скачанные файлы, блобы
 data/
+# Экспорты Telegram Desktop: переписка участников чатов
+ChatExport_*/
 
 # Рабочий конфиг с реальными chat_id (в репо лежит sources.example.yaml)
 sources.yaml

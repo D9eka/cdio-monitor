@@ -119,6 +119,8 @@ def export_message_to_raw(m: dict[str, Any], chat_id: int, chat_type: str) -> Ra
     text, extra_urls = _text(m)
     from_id = m.get("from_id") or ""
     author_id = "".join(ch for ch in from_id if ch.isdigit()) or None
+    # reply_to_peer_id — ответ на сообщение из другого чата: его id в этом чате ничего не значит
+    reply_id = m.get("reply_to_message_id") if not m.get("reply_to_peer_id") else None
     return RawItem(
         external_id=str(m["id"]),
         created_at=_date(m),
@@ -126,7 +128,7 @@ def export_message_to_raw(m: dict[str, Any], chat_id: int, chat_type: str) -> Ra
         author=m.get("author") or m.get("from"),
         author_id=author_id,
         url=f"https://t.me/c/{chat_id}/{m['id']}" if chat_type in _CHANNEL_TYPES else None,
-        reply_to_external_id=str(m["reply_to_message_id"]) if m.get("reply_to_message_id") else None,
+        reply_to_external_id=str(reply_id) if reply_id else None,
         attachments=_attachments(m, api_chat_id(chat_id, chat_type)),
         extra_urls=extra_urls,
         raw={"export": m},
