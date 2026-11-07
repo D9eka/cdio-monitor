@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from monitor.connectors.base import RawAttachment, RawItem
 from monitor.links import classify, extract_urls
-from monitor.models import Artifact, ArtifactSource, CourseSource, Item, Link, Source
+from monitor.models import Artifact, ArtifactSource, CourseSource, Item, Link, Source, utcnow
 
 _IN_BATCH = 500
 
@@ -78,6 +78,16 @@ def save_items(session: Session, source: Source, raw_items: list[RawItem]) -> In
             stats.attachments += 1
 
     session.flush()
+    return stats
+
+
+def store_batch(session: Session, source: Source, raw_items: list[RawItem], cursor: dict) -> IngestStats:
+    """Сохраняет пачку и новый курсор одной транзакцией: упали посреди — курсор не сдвинулся."""
+    stats = save_items(session, source, raw_items)
+    source.cursor = cursor
+    source.last_synced_at = utcnow()
+    source.last_status = "ok"
+    session.commit()
     return stats
 
 

@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from monitor.config import Settings
 from monitor.connectors import ConnectorFactory
 from monitor.connectors.base import Status
-from monitor.ingest import IngestStats, save_items
-from monitor.models import Source, utcnow
+from monitor.ingest import IngestStats, store_batch
+from monitor.models import Source
 from monitor.sources_config import SourcesFile, apply_sources
 
 log = logging.getLogger(__name__)
@@ -56,11 +56,7 @@ async def _sync_one(session: Session, source: Source, make_connector) -> SourceR
             return report
 
         raw_items, cursor = await connector.fetch_new(source.cursor)
-        report.stats = save_items(session, source, raw_items)
-        source.cursor = cursor
-        source.last_synced_at = utcnow()
-        source.last_status = Status.OK
-        session.commit()
+        report.stats = store_batch(session, source, raw_items, cursor)
         report.status = Status.OK
     except Exception as exc:
         session.rollback()

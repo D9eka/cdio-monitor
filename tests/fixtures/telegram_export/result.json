@@ -1,0 +1,111 @@
+{
+ "name": "CDIO — общий чат",
+ "type": "private_supergroup",
+ "id": 1234567890,
+ "messages": [
+  {
+   "id": 199,
+   "type": "service",
+   "date": "2026-10-20T14:00:00",
+   "date_unixtime": "1792486800",
+   "actor": "Анна Шолина",
+   "actor_id": "user11",
+   "action": "pin_message",
+   "message_id": 200,
+   "text": "",
+   "text_entities": []
+  },
+  {
+   "id": 200,
+   "type": "message",
+   "date": "2026-10-20T14:15:00",
+   "date_unixtime": "1792487700",
+   "from": "Анна Шолина",
+   "from_id": "user11",
+   "text": [
+    "Материалы к паре: ",
+    {"type": "link", "text": "https://disk.yandex.ru/d/AbCdEf123"},
+    ", запись тут (",
+    {"type": "link", "text": "https://bbb.urfu.ru/playback/presentation/2.3/abc"},
+    ")."
+   ],
+   "text_entities": [
+    {"type": "plain", "text": "Материалы к паре: "},
+    {"type": "link", "text": "https://disk.yandex.ru/d/AbCdEf123"},
+    {"type": "plain", "text": ", запись тут ("},
+    {"type": "link", "text": "https://bbb.urfu.ru/playback/presentation/2.3/abc"},
+    {"type": "plain", "text": ")."}
+   ]
+  },
+  {
+   "id": 202,
+   "type": "message",
+   "date": "2026-10-20T14:30:00",
+   "date_unixtime": "1792488600",
+   "from": "Иван",
+   "from_id": "user22",
+   "reply_to_message_id": 200,
+   "text": "А где лежит методичка?",
+   "text_entities": [{"type": "plain", "text": "А где лежит методичка?"}]
+  },
+  {
+   "id": 203,
+   "type": "message",
+   "date": "2026-10-20T14:35:00",
+   "date_unixtime": "1792488900",
+   "from": "Анна Шолина",
+   "from_id": "user11",
+   "reply_to_message_id": 202,
+   "file": "(File not included. Change data exporting settings to download.)",
+   "file_name": "Эссе — требования.pdf",
+   "file_size": 524288,
+   "mime_type": "application/pdf",
+   "text": [{"type": "text_link", "text": "Вот методичка", "href": "https://elearn.urfu.ru/mod/resource/view.php?id=42"}],
+   "text_entities": [{"type": "text_link", "text": "Вот методичка", "href": "https://elearn.urfu.ru/mod/resource/view.php?id=42"}]
+  },
+  {
+   "id": 204,
+   "type": "message",
+   "date": "2026-10-21T17:00:00",
+   "date_unixtime": "1792584000",
+   "from": "Пётр",
+   "from_id": "user33",
+   "file": "(File not included. Change data exporting settings to download.)",
+   "file_name": "sticker.webp",
+   "media_type": "sticker",
+   "sticker_emoji": "👍",
+   "mime_type": "image/webp",
+   "text": "",
+   "text_entities": []
+  },
+  {
+   "id": 205,
+   "type": "message",
+   "date": "2026-10-22T13:00:00",
+   "date_unixtime": "1792656000",
+   "from": "Анна Шолина",
+   "from_id": "user11",
+   "file": "voice_messages/audio_1@22-10-2026_13-00-00.ogg",
+   "media_type": "voice_message",
+   "mime_type": "audio/ogg",
+   "duration_seconds": 37,
+   "file_size": 40960,
+   "text": "Голосовое с объяснением задания",
+   "text_entities": [{"type": "plain", "text": "Голосовое с объяснением задания"}]
+  },
+  {
+   "id": 206,
+   "type": "message",
+   "date": "2026-10-23T10:00:00",
+   "date_unixtime": "1792731600",
+   "from": "Иван",
+   "from_id": "user22",
+   "photo": "(File not included. Change data exporting settings to download.)",
+   "photo_file_size": 120000,
+   "width": 1280,
+   "height": 960,
+   "text": "Фото доски",
+   "text_entities": [{"type": "plain", "text": "Фото доски"}]
+  }
+ ]
+}

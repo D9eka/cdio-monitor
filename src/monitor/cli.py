@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from pathlib import Path
 
 import typer
 
@@ -91,6 +92,45 @@ def sync(source_type: str = typer.Argument(..., metavar="TYPE", help="Тип и�
         if r.error:
             line += f" — {r.error}"
         typer.secho(line, fg=None if r.status == "ok" else typer.colors.YELLOW)
+
+
+import_app = typer.Typer(help="Импорт данных из файлов, когда API недоступен", no_args_is_help=True)
+app.add_typer(import_app, name="import")
+
+
+@import_app.command("telegram-export")
+def import_telegram_export(
+    path: Path = typer.Argument(..., help="result.json из экспорта Telegram Desktop или папка с ним"),
+    source: str | None = typer.Option(None, help="Имя источника в sources.yaml, если не находится по id чата"),
+) -> None:
+    """Загрузить экспорт чата из Telegram Desktop (формат JSON) в его источник."""
+    from monitor.connectors.telegram_export import api_chat_id, import_export, load_export
+    from monitor.db import make_session_factory, upgrade_db
+    from monitor.sources_config import load_sources
+
+    settings = get_settings()
+    try:
+        cfg = load_sources(settings.sources_file)
+        chat = load_export(path)
+    except (FileNotFoundError, ValueError) as exc:
+        _fail(str(exc))
+    upgrade_db(settings.database_url)
+
+    with make_session_factory()() as session:
+        try:
+            src, stats = import_export(session, cfg, chat, source, settings.owner_tg_id)
+        except LookupError:
+            _fail(
+                f"Чат «{chat.name}» не найден в {settings.sources_file}. Добавьте его:\n\n"
+                f"  - type: telegram\n"
+                f"    name: \"{chat.name}\"\n"
+                f"    chat_id: {api_chat_id(chat.id, chat.type)}\n"
+                f"    courses: []\n"
+            )
+    typer.echo(
+        f"{src.name}: в экспорте {len(chat.items)} сообщений; новых {stats.items}, "
+        f"ссылок {stats.links}, вложений {stats.attachments}"
+    )
 
 
 @app.command()
