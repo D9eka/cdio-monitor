@@ -22,7 +22,13 @@ def make_message(d: dict) -> SimpleNamespace:
         post_author=d.get("post_author"),
         post=d.get("post", False),
         action=SimpleNamespace(**d["action"]) if d.get("action") else None,
-        reply_to=SimpleNamespace(reply_to_msg_id=d["reply_to_msg_id"]) if d.get("reply_to_msg_id") else None,
+        reply_to=SimpleNamespace(
+            reply_to_msg_id=d["reply_to_msg_id"],
+            forum_topic=d.get("forum_topic", False),
+            reply_to_top_id=d.get("reply_to_top_id"),
+        )
+        if d.get("reply_to_msg_id")
+        else None,
         entities=[SimpleNamespace(**e) for e in d.get("entities", [])],
         media=SimpleNamespace() if media else None,
         file=SimpleNamespace(**file) if file else None,

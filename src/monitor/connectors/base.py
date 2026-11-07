@@ -35,6 +35,7 @@ class RawItem:
     author_id: str | None = None
     url: str | None = None
     reply_to_external_id: str | None = None
+    thread_id: str | None = None  # тема форума / ветка
     attachments: list[RawAttachment] = field(default_factory=list)
     # URL, которых нет в тексте (скрытые ссылки в разметке и т. п.)
     extra_urls: list[str] = field(default_factory=list)

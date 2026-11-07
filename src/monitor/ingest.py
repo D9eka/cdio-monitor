@@ -1,6 +1,7 @@
 """Сохранение записей из коннекторов в БД. Идемпотентно: повторное сохранение не создаёт дублей."""
 
 import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -31,7 +32,7 @@ def save_items(session: Session, source: Source, raw_items: list[RawItem]) -> In
         return stats
 
     known = _existing_ids(session, source.id, [r.external_id for r in raw_items])
-    course_id = _single_course(session, source.id)
+    course_for = course_resolver(session, source.id)
 
     fresh: list[tuple[Item, RawItem]] = []
     for raw in raw_items:
@@ -41,7 +42,8 @@ def save_items(session: Session, source: Source, raw_items: list[RawItem]) -> In
 
         item = Item(
             source_id=source.id,
-            course_id=course_id,
+            course_id=course_for(raw.thread_id),
+            thread_id=raw.thread_id,
             external_id=raw.external_id,
             author=raw.author,
             author_id=raw.author_id,
@@ -68,7 +70,7 @@ def save_items(session: Session, source: Source, raw_items: list[RawItem]) -> In
                 title=att.file_name,
                 mime=att.mime,
                 size=att.size,
-                course_id=course_id,
+                course_id=item.course_id,
                 status="pending",
                 modified_at=raw.created_at,
                 meta_json=att.meta,
@@ -111,7 +113,39 @@ def _existing_ids(session: Session, source_id: int, external_ids: list[str]) -> 
     return found
 
 
-def _single_course(session: Session, source_id: int) -> int | None:
-    """Курс источника, если он ровно один. Общий источник → None (разберёт LLM или Inbox)."""
-    ids = list(session.scalars(select(CourseSource.course_id).where(CourseSource.source_id == source_id)))
-    return ids[0] if len(ids) == 1 else None
+def course_resolver(session: Session, source_id: int) -> Callable[[str | None], int | None]:
+    """Функция «тема → курс» по course_sources источника.
+
+    Тема замаплена — её курс. Иначе курс всего источника, если он ровно один.
+    Общий источник → None (разберёт LLM или пользователь в Inbox).
+    """
+    by_thread: dict[str, int] = {}
+    whole: list[int] = []
+    for cs in session.scalars(select(CourseSource).where(CourseSource.source_id == source_id)):
+        threads = (cs.filter_json or {}).get("thread_ids")
+        if threads:
+            by_thread.update({t: cs.course_id for t in threads})
+        else:
+            whole.append(cs.course_id)
+    default = whole[0] if len(whole) == 1 else None
+    return lambda thread_id: by_thread.get(thread_id, default) if thread_id else default
+
+
+def reassign_courses(session: Session, source: Source) -> int:
+    """Пересчитывает курс у уже сохранённых записей и их вложений после смены маппинга.
+
+    Пока курс задаётся только конфигом, поэтому перезаписывается всегда. Когда появится
+    ручная правка и LLM-классификация, нужно будет хранить, откуда взят курс, и не трогать ручной.
+    """
+    course_for = course_resolver(session, source.id)
+    changed = 0
+    for item in session.scalars(select(Item).where(Item.source_id == source.id)):
+        course_id = course_for(item.thread_id)
+        if item.course_id != course_id:
+            item.course_id = course_id
+            changed += 1
+            for artifact in session.scalars(
+                select(Artifact).join(ArtifactSource).where(ArtifactSource.item_id == item.id)
+            ):
+                artifact.course_id = course_id
+    return changed

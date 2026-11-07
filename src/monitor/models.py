@@ -52,18 +52,25 @@ class Program(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     code: Mapped[str] = mapped_column(String(50), unique=True)
     name: Mapped[str] = mapped_column(String(255))
+    start_year: Mapped[int | None] = mapped_column(Integer)  # год поступления потока
 
     courses: Mapped[list["Course"]] = relationship(back_populates="program")
 
 
 class Course(Base):
     __tablename__ = "courses"
-    __table_args__ = (UniqueConstraint("program_id", "name"),)
+    __table_args__ = (UniqueConstraint("program_id", "name"), UniqueConstraint("program_id", "key"))
 
     id: Mapped[int] = mapped_column(primary_key=True)
     program_id: Mapped[int] = mapped_column(ForeignKey("programs.id"))
+    # Постоянный ключ из sources.yaml: курс можно переименовать, не создавая дубль
+    key: Mapped[str | None] = mapped_column(String(50))
     name: Mapped[str] = mapped_column(String(255))
+    short_name: Mapped[str | None] = mapped_column(String(50))  # ЭКиС, ЦТУП: так курс зовут в чатах
+    aliases: Mapped[list[str]] = mapped_column(JSON, default=list)
     teacher: Mapped[str | None] = mapped_column(String(255))
+    semester: Mapped[int | None] = mapped_column(Integer)
+    assessment: Mapped[str | None] = mapped_column(String(20))  # экзамен / зачёт
     elearn_id: Mapped[str | None] = mapped_column(String(50))
     status: Mapped[str] = mapped_column(String(20), default="active")  # active / archive / ignore
 
@@ -92,7 +99,10 @@ class Source(Base):
 
 
 class CourseSource(Base):
-    """Какой источник относится к какому курсу."""
+    """Какой источник относится к какому курсу.
+
+    filter_json пустой — к курсу относится весь источник; {"thread_ids": ["24"]} — только эти темы чата.
+    """
 
     __tablename__ = "course_sources"
 
@@ -122,6 +132,8 @@ class Item(Base):
     url: Mapped[str | None] = mapped_column(String(1024))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     reply_to_external_id: Mapped[str | None] = mapped_column(String(255))
+    # Тема (ветка) внутри источника: id темы форума Telegram; пусто — общая лента
+    thread_id: Mapped[str | None] = mapped_column(String(255), index=True)
     raw_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     hash: Mapped[str | None] = mapped_column(String(64), index=True)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

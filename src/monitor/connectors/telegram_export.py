@@ -5,7 +5,7 @@
 """
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -39,6 +39,7 @@ class ExportedChat:
     type: str
     items: list[RawItem]
     message_ids: list[int]  # все id, включая служебные: для курсора
+    topics: dict[int, str] = field(default_factory=dict)  # темы форума: id → название
 
 
 def load_export(path: Path) -> ExportedChat:
@@ -54,9 +55,12 @@ def load_export(path: Path) -> ExportedChat:
 
     chat_id = int(data["id"])
     chat_type = data.get("type", "")
+    messages = data["messages"]
+    topics = _topics(messages)
+    by_id = {m["id"]: m for m in messages}
     items = [
-        export_message_to_raw(m, chat_id, chat_type)
-        for m in data["messages"]
+        export_message_to_raw(m, chat_id, chat_type, _thread_of(m, by_id, topics), topics)
+        for m in messages
         if m.get("type") == "message"
     ]
     return ExportedChat(
@@ -64,8 +68,35 @@ def load_export(path: Path) -> ExportedChat:
         name=data.get("name") or "",
         type=chat_type,
         items=items,
-        message_ids=[int(m["id"]) for m in data["messages"]],
+        message_ids=[int(m["id"]) for m in messages],
+        topics=topics,
     )
+
+
+def _topics(messages: list[dict[str, Any]]) -> dict[int, str]:
+    """Темы форума: id служебного сообщения «тема создана» → актуальное название."""
+    topics = {m["id"]: m.get("title") or "" for m in messages if m.get("action") == "topic_created"}
+    for m in messages:
+        if m.get("action") == "topic_edit" and m.get("new_title") and m.get("reply_to_message_id") in topics:
+            topics[m["reply_to_message_id"]] = m["new_title"]
+    return topics
+
+
+def _thread_of(m: dict[str, Any], by_id: dict[int, dict], topics: dict[int, str]) -> int | None:
+    """Тема сообщения. В экспорте её нет явно: сообщение в теме отвечает на её корень,
+    а ответ внутри темы — на другое сообщение темы. Идём по цепочке ответов вверх.
+    """
+    current = m
+    for _ in range(1000):  # защита от циклов в битом экспорте
+        parent_id = current.get("reply_to_message_id")
+        if parent_id is None or current.get("reply_to_peer_id"):
+            return None
+        if parent_id in topics:
+            return parent_id
+        current = by_id.get(parent_id)
+        if current is None:
+            return None  # исходное сообщение не попало в экспорт
+    return None
 
 
 def bare_chat_id(chat_id: int) -> int:
@@ -115,12 +146,21 @@ def import_export(
     return source, store_batch(session, source, chat.items, next_cursor(source.cursor, chat.message_ids))
 
 
-def export_message_to_raw(m: dict[str, Any], chat_id: int, chat_type: str) -> RawItem:
+def export_message_to_raw(
+    m: dict[str, Any],
+    chat_id: int,
+    chat_type: str,
+    thread_id: int | None = None,
+    topics: dict[int, str] | None = None,
+) -> RawItem:
     text, extra_urls = _text(m)
     from_id = m.get("from_id") or ""
     author_id = "".join(ch for ch in from_id if ch.isdigit()) or None
-    # reply_to_peer_id — ответ на сообщение из другого чата: его id в этом чате ничего не значит
-    reply_id = m.get("reply_to_message_id") if not m.get("reply_to_peer_id") else None
+    # reply_to_peer_id — ответ на сообщение из другого чата: его id в этом чате ничего не значит.
+    # Ответ на корень темы — это просто сообщение в теме, а не ответ кому-то.
+    reply_id = m.get("reply_to_message_id")
+    if m.get("reply_to_peer_id") or reply_id in (topics or {}):
+        reply_id = None
     return RawItem(
         external_id=str(m["id"]),
         created_at=_date(m),
@@ -129,6 +169,7 @@ def export_message_to_raw(m: dict[str, Any], chat_id: int, chat_type: str) -> Ra
         author_id=author_id,
         url=f"https://t.me/c/{chat_id}/{m['id']}" if chat_type in _CHANNEL_TYPES else None,
         reply_to_external_id=str(reply_id) if reply_id else None,
+        thread_id=str(thread_id) if thread_id else None,
         attachments=_attachments(m, api_chat_id(chat_id, chat_type)),
         extra_urls=extra_urls,
         raw={"export": m},

@@ -79,8 +79,7 @@ def next_cursor(cursor: dict | None, message_ids: list[int]) -> dict:
 def message_to_raw(msg: Any, chat: Any, chat_id: int) -> RawItem:
     text = msg.message or None
     attachments = _attachments(msg, chat_id)
-    reply_to = getattr(msg, "reply_to", None)
-    reply_id = getattr(reply_to, "reply_to_msg_id", None) if reply_to else None
+    reply_id, thread_id = _reply_and_thread(getattr(msg, "reply_to", None))
     sender_id = getattr(msg, "sender_id", None)
 
     return RawItem(
@@ -91,6 +90,7 @@ def message_to_raw(msg: Any, chat: Any, chat_id: int) -> RawItem:
         author_id=str(sender_id) if sender_id is not None else None,
         url=message_url(chat, msg.id),
         reply_to_external_id=str(reply_id) if reply_id else None,
+        thread_id=str(thread_id) if thread_id else None,
         attachments=attachments,
         extra_urls=_entity_urls(msg),
         raw=_raw(msg),
@@ -105,6 +105,23 @@ def message_url(chat: Any, message_id: int) -> str | None:
     if _is_channel(chat):
         return f"https://t.me/c/{chat.id}/{message_id}"
     return None
+
+
+def _reply_and_thread(reply_to: Any) -> tuple[int | None, int | None]:
+    """(на какое сообщение ответ, тема форума).
+
+    В теме форума reply_to_top_id — корень темы, reply_to_msg_id — сообщение, на которое ответили.
+    Если reply_to_top_id нет, сообщение просто лежит в теме и reply_to_msg_id — это её корень.
+    """
+    if reply_to is None:
+        return None, None
+    msg_id = getattr(reply_to, "reply_to_msg_id", None)
+    if not getattr(reply_to, "forum_topic", False):
+        return msg_id, None
+    top_id = getattr(reply_to, "reply_to_top_id", None)
+    if top_id:
+        return msg_id, top_id
+    return None, msg_id
 
 
 def _is_channel(chat: Any) -> bool:

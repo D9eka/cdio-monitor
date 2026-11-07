@@ -22,14 +22,17 @@ class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
 
 
-def make_engine(url: str | None = None) -> Engine:
+def make_engine(url: str | None = None, foreign_keys: bool = True) -> Engine:
+    """foreign_keys=False — только для миграций: SQLite пересоздаёт таблицу при ALTER,
+    и с включённой проверкой нельзя удалить старую таблицу, на которую ссылаются другие."""
     url = url or get_settings().database_url
     parsed = make_url(url)
     if parsed.drivername.startswith("sqlite"):
         if parsed.database and parsed.database != ":memory:":
             Path(parsed.database).parent.mkdir(parents=True, exist_ok=True)
         engine = create_engine(url)
-        event.listen(engine, "connect", _sqlite_pragmas)
+        if foreign_keys:
+            event.listen(engine, "connect", _sqlite_pragmas)
         return engine
     return create_engine(url)
 

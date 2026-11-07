@@ -132,6 +132,17 @@ def import_telegram_export(
         f"ссылок {stats.links}, вложений {stats.attachments}"
     )
 
+    src_cfg = next(s for s in cfg.sources if s.type == "telegram" and s.name == src.name)
+    if chat.topics and not src_cfg.topics:
+        from monitor.sources_config import guess_course
+
+        typer.echo(f"\nВ чате есть темы. Добавьте источнику «{src.name}» в {settings.sources_file}:\n")
+        typer.echo("    topics:")
+        for topic_id, title in chat.topics.items():
+            course = guess_course(title, cfg.courses)
+            line = f"      {topic_id}: {course.key}" if course else f"      # {topic_id}: ?"
+            typer.echo(f"{line:<24}  # {title}")
+
 
 @app.command()
 def version() -> None:

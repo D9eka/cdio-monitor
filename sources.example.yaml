@@ -1,26 +1,36 @@
-# Скопируйте в sources.yaml (он в .gitignore) и впишите свои чаты.
-# chat_id берётся из `monitor list-chats`.
+# Скопируйте в sources.yaml (он в .gitignore) и впишите свои курсы и чаты.
 
 program:
   code: "27.04.03"
   name: "Системный анализ и управление"
+  start_year: 2026            # год поступления потока
 
 courses:
-  # key — короткое имя для ссылок ниже; name — как курс показывается в приложении
+  # key — постоянный ключ для ссылок ниже: курс можно переименовать, дубля не будет.
+  # short_name и aliases — как курс называют в чатах; по ним угадываются темы.
   - key: cdio
     name: "CDIO"
     teacher: "Шолина"
   - key: ontology
-    name: "Онтологии"
+    name: "Инженерная онтология и эпистемология"
+    short_name: "ИОиЭ"
+    aliases: ["онтология"]
+    teacher: "Шишкин Р.М."
+    semester: 1
+    assessment: зачёт          # экзамен / зачёт
+    status: active             # active / archive / ignore
 
 sources:
-  # Один Telegram-источник = один чат. courses — к каким курсам он относится.
-  # Если чат общий (несколько курсов или неясно), список можно оставить пустым.
+  # Один Telegram-источник = один чат. chat_id — из `monitor list-chats`
+  # или из подсказки `monitor import telegram-export`.
+  # courses — курсы, к которым относится весь чат. Пусто — чат общий.
   - type: telegram
     name: "CDIO — общий чат"
     chat_id: -1001234567890
     courses: [cdio]
+  # Чат с темами (форум): курс по теме. id темы подскажет `monitor import telegram-export`.
   - type: telegram
     name: "Группа — флуд"
     chat_id: -1009876543210
-    courses: []
+    topics:
+      24: ontology
