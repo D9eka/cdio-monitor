@@ -1,0 +1,284 @@
+"""Модель данных (CONCEPT.md, раздел 8).
+
+Хранение в четыре уровня:
+- items — сообщения и записи из источников (короткий текст прямо в БД);
+- blobs — файлы, контентно-адресуемые по sha256; сами байты лежат на диске, не в БД;
+- artifacts — логические документы (файл, запись пары, файл из архива) + artifact_sources с provenance;
+- chunks — нормализованный контент «текст + изображение + локатор» для поиска и LLM.
+
+Только портабельные типы: модели должны работать и на SQLite, и на Postgres.
+"""
+
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from monitor.db import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+# --- Пользователи, программы, курсы ---
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tg_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
+    role: Mapped[str] = mapped_column(String(20), default="student")  # student / teacher
+    settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class Program(Base):
+    __tablename__ = "programs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(50), unique=True)
+    name: Mapped[str] = mapped_column(String(255))
+
+    courses: Mapped[list["Course"]] = relationship(back_populates="program")
+
+
+class Course(Base):
+    __tablename__ = "courses"
+    __table_args__ = (UniqueConstraint("program_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    program_id: Mapped[int] = mapped_column(ForeignKey("programs.id"))
+    name: Mapped[str] = mapped_column(String(255))
+    teacher: Mapped[str | None] = mapped_column(String(255))
+    elearn_id: Mapped[str | None] = mapped_column(String(50))
+    status: Mapped[str] = mapped_column(String(20), default="active")  # active / archive / ignore
+
+    program: Mapped[Program] = relationship(back_populates="courses")
+
+
+# --- Источники ---
+
+
+class Source(Base):
+    __tablename__ = "sources"
+    __table_args__ = (UniqueConstraint("user_id", "type", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    type: Mapped[str] = mapped_column(String(30))  # telegram, yadisk, elearn, ...
+    name: Mapped[str] = mapped_column(String(255))
+    config_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    cursor: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_status: Mapped[str | None] = mapped_column(String(20))  # ok / auth_expired / no_access / error
+
+    course_links: Mapped[list["CourseSource"]] = relationship(
+        back_populates="source", cascade="all, delete-orphan"
+    )
+
+
+class CourseSource(Base):
+    """Какой источник относится к какому курсу."""
+
+    __tablename__ = "course_sources"
+
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id"), primary_key=True)
+    filter_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+    source: Mapped[Source] = relationship(back_populates="course_links")
+    course: Mapped[Course] = relationship()
+
+
+# --- Сообщения и ссылки ---
+
+
+class Item(Base):
+    __tablename__ = "items"
+    __table_args__ = (UniqueConstraint("source_id", "external_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id"), index=True)
+    # Пусто, если источник общий: курс определит LLM или пользователь в Inbox
+    course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id"), index=True)
+    external_id: Mapped[str] = mapped_column(String(255))
+    author: Mapped[str | None] = mapped_column(String(255))
+    author_id: Mapped[str | None] = mapped_column(String(64))
+    text: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str | None] = mapped_column(String(1024))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    reply_to_external_id: Mapped[str | None] = mapped_column(String(255))
+    raw_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    links: Mapped[list["Link"]] = relationship(back_populates="item")
+
+
+class Link(Base):
+    __tablename__ = "links"
+    __table_args__ = (UniqueConstraint("item_id", "url"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), index=True)
+    url: Mapped[str] = mapped_column(String(2048))
+    kind: Mapped[str] = mapped_column(String(20), index=True)  # yadisk / elearn / bbb / tolk / video / other
+    status: Mapped[str] = mapped_column(String(20), default="new")  # new / resolved / failed
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    item: Mapped[Item] = relationship(back_populates="links")
+
+
+# --- Файлы и документы ---
+
+
+class Blob(Base):
+    """Файл, хранящийся один раз по хешу содержимого. Байты — в BlobStore на диске."""
+
+    __tablename__ = "blobs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sha256: Mapped[str] = mapped_column(String(64), unique=True)
+    size: Mapped[int] = mapped_column(BigInteger)
+    mime: Mapped[str | None] = mapped_column(String(255))
+    storage_path: Mapped[str] = mapped_column(String(1024))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Artifact(Base):
+    """Логический документ: файл, запись пары, файл внутри архива, вложение сообщения."""
+
+    __tablename__ = "artifacts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20))  # document / photo / video / audio / voice / folder / ...
+    title: Mapped[str | None] = mapped_column(String(1024))
+    mime: Mapped[str | None] = mapped_column(String(255))
+    size: Mapped[int | None] = mapped_column(BigInteger)
+    blob_id: Mapped[int | None] = mapped_column(ForeignKey("blobs.id"), index=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("artifacts.id"))  # архив или папка
+    course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending / stored / failed / skipped
+    modified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    meta_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    sources: Mapped[list["ArtifactSource"]] = relationship(back_populates="artifact")
+
+
+class ArtifactSource(Base):
+    """Provenance: откуда и когда пришёл документ. У одного документа может быть много источников."""
+
+    __tablename__ = "artifact_sources"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    artifact_id: Mapped[int] = mapped_column(ForeignKey("artifacts.id"), index=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id"))
+    item_id: Mapped[int | None] = mapped_column(ForeignKey("items.id"), index=True)
+    link_id: Mapped[int | None] = mapped_column(ForeignKey("links.id"), index=True)
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    artifact: Mapped[Artifact] = relationship(back_populates="sources")
+
+
+class Chunk(Base):
+    """Кусок нормализованного контента: страница, слайд, фрагмент расшифровки с таймкодом.
+
+    locator — где это в оригинале: {"page": 3}, {"slide": 7}, {"t_start": 760.0, "t_end": 790.5}.
+    """
+
+    __tablename__ = "chunks"
+    __table_args__ = (
+        CheckConstraint("(artifact_id IS NULL) <> (item_id IS NULL)", name="one_owner"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    artifact_id: Mapped[int | None] = mapped_column(ForeignKey("artifacts.id"), index=True)
+    item_id: Mapped[int | None] = mapped_column(ForeignKey("items.id"), index=True)
+    position: Mapped[int] = mapped_column(Integer)
+    locator: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    text: Mapped[str | None] = mapped_column(Text)
+    image_blob_id: Mapped[int | None] = mapped_column(ForeignKey("blobs.id"))
+    image_caption: Mapped[str | None] = mapped_column(Text)
+
+
+# --- Задачи, календарь, напоминания ---
+
+
+class Task(Base):
+    __tablename__ = "tasks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id"), index=True)
+    title: Mapped[str] = mapped_column(String(500))
+    description: Mapped[str | None] = mapped_column(Text)
+    deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="open")  # open / done / maybe / dismissed
+    confidence: Mapped[float | None] = mapped_column(Float)
+
+
+class TaskSource(Base):
+    __tablename__ = "task_sources"
+
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), primary_key=True)
+
+
+class ChecklistItem(Base):
+    __tablename__ = "checklist_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), index=True)
+    text: Mapped[str] = mapped_column(Text)
+    done: Mapped[bool] = mapped_column(Boolean, default=False)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Event(Base):
+    __tablename__ = "events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # deadline / class / meeting
+    title: Mapped[str] = mapped_column(String(500))
+    # В концепте start/end; end — зарезервированное слово SQL
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"))
+    caldav_uid: Mapped[str | None] = mapped_column(String(255))
+
+
+class Reminder(Base):
+    __tablename__ = "reminders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), index=True)
+    fire_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    snoozed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Digest(Base):
+    __tablename__ = "digests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    content: Mapped[str] = mapped_column(Text)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

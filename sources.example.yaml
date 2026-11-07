@@ -1,0 +1,26 @@
+# Скопируйте в sources.yaml (он в .gitignore) и впишите свои чаты.
+# chat_id берётся из `monitor list-chats`.
+
+program:
+  code: "27.04.03"
+  name: "Системный анализ и управление"
+
+courses:
+  # key — короткое имя для ссылок ниже; name — как курс показывается в приложении
+  - key: cdio
+    name: "CDIO"
+    teacher: "Шолина"
+  - key: ontology
+    name: "Онтологии"
+
+sources:
+  # Один Telegram-источник = один чат. courses — к каким курсам он относится.
+  # Если чат общий (несколько курсов или неясно), список можно оставить пустым.
+  - type: telegram
+    name: "CDIO — общий чат"
+    chat_id: -1001234567890
+    courses: [cdio]
+  - type: telegram
+    name: "Группа — флуд"
+    chat_id: -1009876543210
+    courses: []

@@ -1,0 +1,23 @@
+# Секреты: сессия Telethon даёт полный доступ к аккаунту
+.env
+*.session
+*.session-journal
+
+# Данные: БД, скачанные файлы, блобы
+data/
+
+# Рабочий конфиг с реальными chat_id (в репо лежит sources.example.yaml)
+sources.yaml
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# IDE
+.idea/
+.vscode/
