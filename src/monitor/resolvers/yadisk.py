@@ -5,6 +5,7 @@ https://yandex.ru/dev/disk-api/doc/ru/reference/public
 
 import asyncio
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -14,15 +15,13 @@ import httpx
 
 from monitor.artifacts import ArtifactSync, Origin, RemoteFile
 from monitor.models import Artifact
+from monitor.resolvers.base import NoAccess
 
 API = "https://cloud-api.yandex.net/v1/disk/public/resources"
 PAGE = 100
 MAX_ENTRIES = 5000  # на одну ссылку: защита от гигантских папок
 MAX_DEPTH = 10
 
-
-class NoAccess(Exception):
-    """Ссылка закрыта, удалена или ведёт на чужой личный диск."""
 
 
 def parse_link(url: str) -> tuple[str, str | None]:
@@ -165,3 +164,15 @@ def _error_text(resp: httpx.Response) -> str:
         return data.get("description") or data.get("message") or resp.text
     except ValueError:
         return resp.text
+
+
+@asynccontextmanager
+async def open_resolver(settings, session, transport=None, retry_delay: float = 2.0):
+    """Один HTTP-клиент на прогон; ядро получает функцию «ссылка → документы»."""
+    async with httpx.AsyncClient(transport=transport, timeout=60) as http:
+        client = YaDiskClient(http, retry_delay=retry_delay)
+
+        async def resolve(sync: ArtifactSync, url: str, origin: Origin) -> None:
+            await resolve_link(client, sync, url, origin)
+
+        yield resolve

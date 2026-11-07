@@ -1,7 +1,11 @@
 """Резолверы ссылок: ссылка из сообщения → документы. Ядро выбирает ссылки и пишет статусы,
 резолвер конкретного типа только раскрывает одну ссылку.
+
+Модуль резолвера даёт open_resolver(settings, session, transport, retry_delay): асинхронный
+контекстный менеджер, который отдаёт функцию resolve(sync, url, origin).
 """
 
+import importlib
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
@@ -13,10 +17,11 @@ from sqlalchemy.orm import Session, sessionmaker
 from monitor.artifacts import ArtifactSync, Origin, SyncStats
 from monitor.config import Settings
 from monitor.models import Artifact, ArtifactSource, Item, Link, utcnow
+from monitor.resolvers.base import NoAccess
 
 log = logging.getLogger(__name__)
 
-SUPPORTED = ("yadisk",)
+RESOLVERS = {"yadisk": "monitor.resolvers.yadisk", "elearn": "monitor.resolvers.elearn"}
 
 
 @dataclass
@@ -38,15 +43,14 @@ async def resolve_links(
 
     Каждая ссылка — отдельная транзакция: ошибка на одной не откатывает остальные.
     """
-    if kind not in SUPPORTED:
+    if kind not in RESOLVERS:
         raise KeyError(f"Раскрытие ссылок типа {kind} пока не поддерживается")
-    from monitor.resolvers import yadisk
+    module = importlib.import_module(RESOLVERS[kind])
 
     statuses = ["new", "failed"] + (["resolved", "no_access"] if recheck else [])
     report = ResolveReport()
-    async with httpx.AsyncClient(transport=transport, timeout=60) as http:
-        client = yadisk.YaDiskClient(http, retry_delay=retry_delay)
-        with session_factory() as session:
+    with session_factory() as session:
+        async with module.open_resolver(settings, session, transport=transport, retry_delay=retry_delay) as resolve:
             rows = session.execute(
                 select(Link.id, Link.url).where(Link.kind == kind, Link.status.in_(statuses)).order_by(Link.id)
             ).all()
@@ -55,7 +59,7 @@ async def resolve_links(
                 sync = ArtifactSync(session, settings, report.stats)
                 failed_before = report.stats.statuses["failed"]
                 try:
-                    await yadisk.resolve_link(client, sync, url, _origin(session, link))
+                    await resolve(sync, url, _origin(session, link))
                     failed = report.stats.statuses["failed"] - failed_before
                     if failed:
                         # Раскрыто, но не всё скачалось: следующий обычный прогон повторит ссылку
@@ -63,7 +67,7 @@ async def resolve_links(
                         report.errors.append(f"{url}: {link.error}")
                     else:
                         link.status, link.error = "resolved", None
-                except yadisk.NoAccess as exc:
+                except NoAccess as exc:
                     session.rollback()
                     link = session.get(Link, link_id)
                     link.status, link.error = "no_access", str(exc)

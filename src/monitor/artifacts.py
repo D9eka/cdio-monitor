@@ -210,10 +210,11 @@ class ArtifactSync:
                 art.parent_id = parent.id
             art.mime = rf.mime or art.mime
             art.modified_at = rf.modified_at or art.modified_at
-        self._ensure_source(art, origin)
+        self.add_source(art, origin)
         return art, created
 
-    def _ensure_source(self, art: Artifact, origin: Origin) -> None:
+    def add_source(self, art: Artifact, origin: Origin) -> None:
+        """Ещё одно место, откуда пришёл документ (сообщение, ссылка). Повторы не дублируются."""
         exists = self.session.scalar(
             select(ArtifactSource.id).where(
                 ArtifactSource.artifact_id == art.id,

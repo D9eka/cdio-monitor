@@ -21,6 +21,11 @@ class Settings(BaseSettings):
 
     data_dir: Path = Path("data")
 
+    # Ключ шифрования секретов в БД (monitor secret init). Без него токены не сохранить и не прочитать
+    secret_key: str | None = None
+
+    elearn_url: str = "https://elearn.urfu.ru"
+
     # Файлы больше лимита не скачиваются (статус too_large)
     download_max_mb: int = 500
     # Защита от zip-бомб: суммарный распакованный размер, число файлов, вложенность архивов

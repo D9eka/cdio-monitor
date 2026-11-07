@@ -46,6 +46,24 @@ class User(Base):
     settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
 
+class Credential(Base):
+    """Секрет пользователя (токен eLearn, позже токен бота), зашифрованный ключом SECRET_KEY из .env.
+
+    Открытого текста в БД нет: утечка одной БД или её копии токен не раскрывает.
+    """
+
+    __tablename__ = "credentials"
+    __table_args__ = (UniqueConstraint("user_id", "kind", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(50))  # elearn_token, ...
+    name: Mapped[str] = mapped_column(String(255))  # к чему относится, например адрес сайта
+    ciphertext: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Program(Base):
     __tablename__ = "programs"
 

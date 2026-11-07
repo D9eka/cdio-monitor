@@ -94,11 +94,12 @@ def guess_course(title: str, courses: list[CourseCfg]) -> CourseCfg | None:
     Несколько разных совпадений — None: пусть решает человек.
     """
     words = {w.lower() for w in re.findall(r"\w+", title)}
+    flat = " ".join(title.lower().split())  # в названиях eLearn бывают двойные пробелы
     by_name = [
         c
         for c in courses
         if any(n.lower() in words for n in [c.short_name, *c.aliases] if n)
-        or c.name.lower() in title.lower()
+        or " ".join(c.name.lower().split()) in flat
     ]
     if len(by_name) == 1:
         return by_name[0]

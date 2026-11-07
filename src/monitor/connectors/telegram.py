@@ -5,7 +5,7 @@
 """
 
 import base64
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -223,14 +223,21 @@ def make_client(settings: Settings):
     )
 
 
+class TelegramSession:
+    def __init__(self, client: Any, settings: Settings):
+        self.client = client
+        self.settings = settings
+
+    def connector(self, source: Source) -> TelegramConnector:
+        return TelegramConnector(self.client, int(source.config_json["chat_id"]), self.settings.history_days)
+
+
 @asynccontextmanager
-async def connector_factory(settings: Settings) -> AsyncIterator[Callable[[Source], TelegramConnector]]:
-    """Одно подключение на все чаты; ядро получает функцию «источник → коннектор»."""
+async def connector_factory(settings: Settings, session: Any = None) -> AsyncIterator[TelegramSession]:
+    """Одно подключение на все чаты."""
     client = make_client(settings)
     await client.connect()
     try:
-        yield lambda source: TelegramConnector(
-            client, int(source.config_json["chat_id"]), settings.history_days
-        )
+        yield TelegramSession(client, settings)
     finally:
         await client.disconnect()
