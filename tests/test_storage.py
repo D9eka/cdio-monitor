@@ -17,3 +17,10 @@ def test_same_content_stored_once(tmp_path):
     assert files == [path1]
     with store.open(sha1) as f:
         assert f.read() == b"lecture slides"
+
+
+def test_blobs_dir_can_live_elsewhere(tmp_path):
+    from monitor.config import Settings
+
+    assert Settings(_env_file=None, data_dir=tmp_path / "d").blobs_dir == tmp_path / "d" / "blobs"
+    assert Settings(_env_file=None, data_dir=tmp_path / "d", BLOBS_DIR=tmp_path / "big").blobs_dir == tmp_path / "big"

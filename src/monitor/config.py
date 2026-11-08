@@ -3,6 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +21,9 @@ class Settings(BaseSettings):
     owner_tg_id: int | None = None
 
     data_dir: Path = Path("data")
+    # Файлы (видео, документы) можно держать отдельно от БД, например на другом диске.
+    # Пусто — data/blobs. Перенос: скопировать папку и поменять путь, БД трогать не нужно
+    blobs_path: Path | None = Field(None, validation_alias="BLOBS_DIR")
 
     # Ключ шифрования секретов в БД (monitor secret init). Без него токены не сохранить и не прочитать
     secret_key: str | None = None
@@ -39,7 +43,7 @@ class Settings(BaseSettings):
 
     @property
     def blobs_dir(self) -> Path:
-        return self.data_dir / "blobs"
+        return self.blobs_path or self.data_dir / "blobs"
 
     @property
     def tmp_dir(self) -> Path:
