@@ -1,0 +1,81 @@
+import { useRef, useState } from "react";
+import { useParams } from "react-router-dom";
+import { api, fileUrl } from "../api";
+import { CourseTag, Loading, useLoad } from "../components";
+import { clock, day, duration } from "../format";
+
+export default function RecordingPage() {
+  const id = Number(useParams().id);
+  const { data, error } = useLoad(() => api.recording(id), [id]);
+  const video = useRef<HTMLVideoElement>(null);
+  const [videoIdx, setVideoIdx] = useState(0);
+  const [now, setNow] = useState(0);
+  if (!data) return <Loading error={error} />;
+
+  const current = data.videos[videoIdx];
+  const seek = (t: number) => {
+    if (!video.current) return;
+    video.current.currentTime = t;
+    video.current.play().catch(() => undefined);
+  };
+  // Слайд, который сейчас на экране по времени показа из shapes.svg
+  const active = data.slides.find((s) => s.shown.some(([a, b]) => now >= a && now < b))?.id;
+
+  return (
+    <>
+      <h2>{data.title}</h2>
+      <p className="muted">
+        <CourseTag course={data.course} /> {data.start && day(data.start)} · {duration(data.duration_s)}
+        {data.playback && (
+          <>
+            {" · "}
+            <a href={data.playback} target="_blank" rel="noreferrer">
+              оригинал
+            </a>
+          </>
+        )}
+      </p>
+      {current ? (
+        <video
+          ref={video}
+          className="player"
+          src={fileUrl(current.id)}
+          controls
+          preload="metadata"
+          onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)}
+        />
+      ) : (
+        <p className="muted">Видео не скачано.</p>
+      )}
+      {data.videos.length > 1 && (
+        <div className="tabs">
+          {data.videos.map((v, i) => (
+            <button key={v.id} className={i === videoIdx ? "active" : ""} onClick={() => setVideoIdx(i)}>
+              {v.title}
+            </button>
+          ))}
+        </div>
+      )}
+      {data.slides.length > 0 && (
+        <>
+          <h3>Слайды ({data.slides.length}) — нажмите, чтобы перейти к моменту показа</h3>
+          <div className="slides">
+            {data.slides.map((s) => (
+              <button
+                key={s.id}
+                className={`slide ${s.id === active ? "slide-active" : ""}`}
+                onClick={() => s.shown[0] && seek(s.shown[0][0])}
+                title={s.shown.map(([a]) => clock(a)).join(", ")}
+              >
+                <img src={fileUrl(s.id)} alt={`Слайд ${s.n}`} loading="lazy" />
+                <span>
+                  {s.n} · {s.shown[0] ? clock(s.shown[0][0]) : "—"}
+                </span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  );
+}

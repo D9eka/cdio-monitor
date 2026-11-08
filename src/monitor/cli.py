@@ -549,6 +549,28 @@ def schedule_undo(event_id: int) -> None:
 
 
 @app.command()
+def web(port: int = typer.Option(8000, help="Порт"), open_browser: bool = typer.Option(True, "--open/--no-open")) -> None:
+    """Запустить сайт на этом компьютере (только 127.0.0.1, снаружи недоступен)."""
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    from monitor.api.app import HOST, WEB_DIST, app as web_app
+    from monitor.db import upgrade_db
+
+    upgrade_db(get_settings().database_url)
+    if not (WEB_DIST / "index.html").exists():
+        typer.secho("Фронтенд не собран: cd web && npm install && npm run build. Пока работает только API.",
+                    fg=typer.colors.YELLOW)
+    url = f"http://{HOST}:{port}"
+    typer.echo(f"Сайт: {url}")
+    if open_browser:
+        threading.Timer(1.5, lambda: webbrowser.open(url)).start()
+    uvicorn.run(web_app, host=HOST, port=port, log_level="warning")
+
+
+@app.command()
 def version() -> None:
     """Показать версию."""
     from importlib.metadata import version as v
