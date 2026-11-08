@@ -15,6 +15,8 @@ from urllib.parse import unquote, urlencode
 
 import httpx
 
+from monitor.browser_login import LoginError, launch
+
 TOKEN_RE = re.compile(r"moodlemobile://token=([A-Za-z0-9+/=_-]+)")
 SERVICE = "moodle_mobile_app"
 
@@ -60,7 +62,6 @@ async def login_browser(base_url: str, channel: str = "auto", timeout: float = 6
 
     Профиль браузера временный: после закрытия куки SSO не остаются.
     """
-    from playwright.async_api import Error as PlaywrightError
     from playwright.async_api import async_playwright
 
     passport = make_passport()
@@ -76,20 +77,11 @@ async def login_browser(base_url: str, channel: str = "auto", timeout: float = 6
             found.set_exception(AuthError("Окно входа закрыто до завершения входа"))
 
     async with async_playwright() as p:
-        # Используем установленный браузер, ничего не скачиваем: auto пробует Chrome, затем Edge
-        browser = None
-        for candidate in ("chrome", "msedge") if channel == "auto" else (channel,):
-            try:
-                browser = await p.chromium.launch(channel=candidate, headless=False)
-                break
-            except PlaywrightError:
-                continue
-        if browser is None:
-            raise AuthError(
-                "Не найден установленный Chrome или Edge. Войдите вручную: monitor elearn login --manual"
-            )
         try:
-            context = await browser.new_context()
+            browser, context = await launch(p, channel)
+        except LoginError as exc:
+            raise AuthError(f"{exc}. Войдите вручную: monitor elearn login --manual") from exc
+        try:
 
             async def on_launch(route) -> None:
                 # Ответ launch.php смотрим сами: после входа в нём перенаправление на moodlemobile://

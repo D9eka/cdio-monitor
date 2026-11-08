@@ -32,7 +32,15 @@ TOLK_URL = f"https://{TOLK}/recordings/XnKvD9clQu6lgqKi7ses"
 
 @pytest.fixture
 def settings(tmp_path):
-    return Settings(_env_file=None, data_dir=tmp_path / "data")
+    # Свой sources.yaml, а не настоящий из корня проекта
+    (tmp_path / "sources.yaml").write_text(
+        "program: {code: x, name: x}\n"
+        "courses:\n"
+        "  - {key: ctup, name: Цифровые технологии управления предприятием, short_name: ЦТУП, teacher: Баженов О.В.}\n"
+        "  - {key: psi, name: ПСИ}\n",
+        encoding="utf-8",
+    )
+    return Settings(_env_file=None, data_dir=tmp_path / "data", sources_file=tmp_path / "sources.yaml")
 
 
 @pytest.fixture
@@ -261,3 +269,20 @@ def upgrade_db_to(url: str, revision: str) -> None:
     cfg.set_main_option("sqlalchemy.url", url)
     cfg.attributes["configure_logger"] = False
     command.upgrade(cfg, revision)
+
+
+def test_course_from_recording_title(engine, settings, rec):
+    """Ссылка из общей ленты (без курса): курс угадывается по названию записи."""
+    f = make_session_factory(engine)
+    cfg = {"program": {"code": "x", "name": "x"}, "courses": [{"key": "ctup", "name": "ЦТУП"}],
+           "sources": [{"type": "telegram", "name": "Общий", "chat_id": 2}]}
+    with f() as s:
+        [src] = apply_sources(s, SourcesFile.model_validate(cfg))
+        save_items(s, src, [RawItem("x1", datetime.now(UTC), text=TOLK_URL)])
+        s.commit()
+    asyncio.run(resolve_links("tolk", f, settings, transport=rec.transport(), retry_delay=0))
+    with f() as s:
+        folder = s.scalar(select(Artifact).where(Artifact.kind == "folder"))
+        video = s.scalar(select(Artifact).where(Artifact.kind == "video"))
+        assert s.get(Course, folder.course_id).key == "ctup"
+        assert video.course_id == folder.course_id

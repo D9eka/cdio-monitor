@@ -1,0 +1,48 @@
+"""Расписание пар из ЛК УрФУ: /s/schedule/schedule?startTime=<unix>, HTML-фрагмент на две недели.
+
+Навигация в ЛК шагает по неделе, страница показывает две. Забираем неделю назад и несколько вперёд,
+пары за этот период приводятся к ЛК (schedule.import_entries), ручные правки не трогаются.
+"""
+
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy.orm import Session
+
+from monitor.config import Settings
+from monitor.lk.client import LkClient
+from monitor.models import User
+from monitor.schedule import Entry, ImportStats, ensure_source, import_entries, parse_week
+from monitor.sources_config import load_sources
+
+PAGE = timedelta(days=14)
+
+
+async def sync_schedule(session: Session, settings: Settings, client: LkClient, user: User, weeks_ahead: int = 4) -> ImportStats:
+    _, html = await client.page("/s/schedule/schedule", xhr=True)
+    first, prev, nxt = parse_week(html)
+    if prev is None or nxt is None:
+        start = datetime.now(UTC)
+        entries = first
+        period = (min((e.starts_at for e in first), default=start), start + PAGE)
+    else:
+        step = (nxt - prev) // 2  # шаг навигации (неделя)
+        current = nxt - step  # начало текущей страницы
+        starts = [current - step] + [current + step + 2 * step * i for i in range(max(1, weeks_ahead // 2))]
+        by_id: dict[str, Entry] = {e.external_id: e for e in first}
+        for t in starts:
+            _, page = await client.page(f"/s/schedule/schedule?startTime={t}", xhr=True)
+            for e in parse_week(page)[0]:
+                by_id[e.external_id] = e
+        entries = list(by_id.values())
+        last = max(starts + [current])
+        period = (datetime.fromtimestamp(min(starts + [current]), UTC), datetime.fromtimestamp(last, UTC) + PAGE)
+
+    source = ensure_source(session, user)
+    try:
+        courses = load_sources(settings.sources_file).courses
+    except FileNotFoundError:
+        courses = []
+    stats = import_entries(session, user, source, entries, period, courses)
+    source.last_synced_at = datetime.now(UTC)
+    source.last_status = "ok"
+    return stats

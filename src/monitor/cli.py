@@ -314,6 +314,240 @@ def elearn_courses() -> None:
     typer.echo("\nПоправить: в sources.yaml у курса указать elearn_id: <id>; не забирать курс: status: ignore.")
 
 
+lk_app = typer.Typer(help="Личный кабинет студента УрФУ", no_args_is_help=True)
+app.add_typer(lk_app, name="lk")
+
+
+@lk_app.command("login")
+def lk_login(browser: str = typer.Option("auto", "--browser", help="auto, chrome или msedge")) -> None:
+    """Войти в ЛК через SSO УрФУ в окне браузера. Сохраняются только куки ЛК, зашифрованными."""
+    from monitor.browser_login import LoginError
+    from monitor.db import make_session_factory, upgrade_db
+    from monitor.lk.client import COOKIES_KIND, LK_URL, login_browser
+    from monitor.secrets import check_key, put_secret
+    from monitor.sources_config import ensure_owner
+
+    settings = get_settings()
+    try:
+        check_key(settings)
+    except SecretsError as exc:
+        _fail(str(exc))
+    typer.echo("Открываю окно входа в ЛК. Войдите через SSO УрФУ, окно закроется само.")
+    try:
+        cookies = asyncio.run(login_browser(browser))
+    except LoginError as exc:
+        _fail(f"Вход не выполнен: {exc}")
+    upgrade_db(settings.database_url)
+    with make_session_factory()() as session:
+        user = ensure_owner(session, settings.owner_tg_id)
+        put_secret(session, settings, user.id, COOKIES_KIND, LK_URL, cookies)
+        session.commit()
+    typer.echo("Вход в ЛК выполнен. Сессия сохранена в БД зашифрованной, пароль нигде не хранится.")
+
+
+@lk_app.command("logout")
+def lk_logout() -> None:
+    """Удалить сохранённую сессию ЛК."""
+    from monitor.db import make_session_factory, upgrade_db
+    from monitor.lk.client import COOKIES_KIND, LK_URL
+    from monitor.secrets import delete_secret
+    from monitor.sources_config import ensure_owner
+
+    settings = get_settings()
+    upgrade_db(settings.database_url)
+    with make_session_factory()() as session:
+        removed = delete_secret(session, ensure_owner(session, settings.owner_tg_id).id, COOKIES_KIND, LK_URL)
+        session.commit()
+    typer.echo("Сессия ЛК удалена." if removed else "Сохранённой сессии не было.")
+
+
+schedule_app = typer.Typer(help="Расписание пар: из ЛК и ручные правки", no_args_is_help=True)
+app.add_typer(schedule_app, name="schedule")
+
+
+def _local_dt(text: str):
+    from datetime import datetime
+
+    from monitor.schedule import LOCAL_TZ
+
+    try:
+        return datetime.strptime(text, "%Y-%m-%d %H:%M").replace(tzinfo=LOCAL_TZ)
+    except ValueError:
+        _fail(f"Время в формате «2026-11-10 10:15», а не «{text}»")
+
+
+def _schedule_session():
+    from monitor.db import make_session_factory, upgrade_db
+    from monitor.sources_config import ensure_owner
+
+    settings = get_settings()
+    upgrade_db(settings.database_url)
+    session = make_session_factory()()
+    return settings, session, ensure_owner(session, settings.owner_tg_id)
+
+
+@schedule_app.command("sync")
+def schedule_sync(weeks: int = typer.Option(4, help="Сколько недель вперёд забирать")) -> None:
+    """Забрать расписание из ЛК. Ручные правки не затираются."""
+    from monitor.connectors.lk_schedule import sync_schedule
+    from monitor.lk.client import COOKIES_KIND, LK_URL, LkClient, SessionExpired, make_http
+    from monitor.secrets import get_secret
+
+    settings, session, user = _schedule_session()
+    with session:
+        try:
+            cookies = get_secret(session, settings, user.id, COOKIES_KIND, LK_URL)
+        except SecretsError as exc:
+            _fail(str(exc))
+        if cookies is None:
+            _fail("Нет входа в ЛК. Выполните: monitor lk login")
+
+        async def run():
+            async with make_http(cookies) as http:
+                return await sync_schedule(session, settings, LkClient(http), user, weeks)
+
+        try:
+            stats = asyncio.run(run())
+        except SessionExpired as exc:
+            _fail(str(exc))
+        session.commit()
+    typer.echo(f"Расписание: новых пар {stats.added}, изменено {stats.updated}, исчезло из ЛК {stats.removed}")
+    if stats.conflicts:
+        typer.secho(f"Конфликтов с вашими правками: {stats.conflicts}. Смотрите: monitor schedule show", fg=typer.colors.YELLOW)
+
+
+@schedule_app.command("show")
+def schedule_show(days: int = typer.Option(14, help="На сколько дней вперёд"), back: int = typer.Option(0, help="И сколько дней назад")) -> None:
+    """Итоговое расписание: ЛК + ваши правки."""
+    from datetime import UTC, datetime, timedelta
+
+    from monitor.models import Course
+    from monitor.schedule import LOCAL_TZ, effective
+
+    settings, session, user = _schedule_session()
+    with session:
+        now = datetime.now(UTC)
+        rows = effective(session, user, now - timedelta(days=back), now + timedelta(days=days))
+        marks = {"ok": "", "cancelled": " [ОТМЕНЕНА]", "removed": " [нет в ЛК]", "conflict": " [КОНФЛИКТ]"}
+        day = None
+        for r in rows:
+            start = r["starts_at"].replace(tzinfo=r["starts_at"].tzinfo or UTC).astimezone(LOCAL_TZ)
+            end = r["ends_at"].replace(tzinfo=r["ends_at"].tzinfo or UTC).astimezone(LOCAL_TZ) if r["ends_at"] else None
+            if start.date() != day:
+                day = start.date()
+                typer.echo(f"\n{day:%d.%m.%Y, %a}")
+            course = session.get(Course, r["course_id"]).short_name if r["course_id"] else None
+            edited = " (правка)" if r["overrides"] else ""
+            typer.echo(
+                f"  #{r['id']:<5} {start:%H:%M}-{end:%H:%M} {r['title']}"
+                f"{f' [{course}]' if course else ''} · {r['location'] or '-'} · {r['teacher'] or '-'}"
+                f"{' (вручную)' if r['manual'] else ''}{edited}{marks[r['status']]}"
+            )
+        if not rows:
+            typer.echo("Пар нет. Забрать из ЛК: monitor schedule sync")
+
+
+@schedule_app.command("cancel")
+def schedule_cancel(event_id: int, note: str = typer.Option(None, help="Почему")) -> None:
+    """Отметить пару отменённой (в ЛК она останется, но у вас — отменена)."""
+    from monitor.models import Event
+    from monitor.schedule import add_override
+
+    _, session, user = _schedule_session()
+    with session:
+        event = session.get(Event, event_id)
+        if event is None or event.user_id != user.id:
+            _fail(f"Пары #{event_id} нет")
+        add_override(session, event, "cancel", note=note)
+        session.commit()
+    typer.echo(f"Пара #{event_id} отменена. Вернуть: monitor schedule undo {event_id}")
+
+
+@schedule_app.command("move")
+def schedule_move(
+    event_id: int,
+    start: str = typer.Option(None, help="Новое начало: «2026-11-10 10:15»"),
+    end: str = typer.Option(None, help="Новый конец"),
+    place: str = typer.Option(None, help="Новое место"),
+    teacher: str = typer.Option(None, help="Другой преподаватель"),
+    note: str = typer.Option(None, help="Почему"),
+) -> None:
+    """Перенести пару или поменять место и преподавателя."""
+    from monitor.models import Event
+    from monitor.schedule import add_override
+
+    _, session, user = _schedule_session()
+    with session:
+        event = session.get(Event, event_id)
+        if event is None or event.user_id != user.id:
+            _fail(f"Пары #{event_id} нет")
+        fields = {}
+        if start:
+            fields["starts_at"] = _local_dt(start)
+            # Без явного конца пара сохраняет длительность
+            if not end and event.ends_at:
+                fields["ends_at"] = fields["starts_at"] + (event.ends_at - event.starts_at)
+        if end:
+            fields["ends_at"] = _local_dt(end)
+        if place:
+            fields["location"] = place
+        if teacher:
+            fields["teacher"] = teacher
+        if not fields:
+            _fail("Укажите, что меняем: --start, --end, --place или --teacher")
+        add_override(session, event, "edit", fields, note)
+        session.commit()
+    typer.echo(f"Пара #{event_id} изменена. Отменить правку: monitor schedule undo {event_id}")
+
+
+@schedule_app.command("add")
+def schedule_add(
+    title: str,
+    start: str = typer.Option(..., help="Начало: «2026-11-10 10:15»"),
+    end: str = typer.Option(..., help="Конец"),
+    place: str = typer.Option(None),
+    teacher: str = typer.Option(None),
+    course: str = typer.Option(None, help="Ключ курса из sources.yaml"),
+) -> None:
+    """Добавить пару, которой нет в ЛК."""
+    from sqlalchemy import select
+
+    from monitor.models import Course, Event
+
+    _, session, user = _schedule_session()
+    with session:
+        course_id = session.scalar(select(Course.id).where(Course.key == course)) if course else None
+        event = Event(user_id=user.id, kind="class", title=title, starts_at=_local_dt(start), ends_at=_local_dt(end),
+                      location=place, teacher=teacher, course_id=course_id, meta_json={})
+        session.add(event)
+        session.commit()
+        typer.echo(f"Добавлена пара #{event.id}")
+
+
+@schedule_app.command("undo")
+def schedule_undo(event_id: int) -> None:
+    """Снять ваши правки с пары (для добавленной вручную — удалить её)."""
+    from sqlalchemy import select
+
+    from monitor.models import Event, EventOverride
+
+    _, session, user = _schedule_session()
+    with session:
+        event = session.get(Event, event_id)
+        if event is None or event.user_id != user.id:
+            _fail(f"Пары #{event_id} нет")
+        if event.source_id is None:
+            session.delete(event)
+            typer.echo(f"Пара #{event_id}, добавленная вручную, удалена")
+        else:
+            overrides = list(session.scalars(select(EventOverride).where(
+                EventOverride.event_id == event_id, EventOverride.status.in_(("active", "conflict")))))
+            for o in overrides:
+                o.status = "undone"
+            typer.echo(f"Снято правок: {len(overrides)}")
+        session.commit()
+
+
 @app.command()
 def version() -> None:
     """Показать версию."""

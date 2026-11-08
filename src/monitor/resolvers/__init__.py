@@ -53,6 +53,7 @@ async def resolve_links(
 
     statuses = ["new", "failed"] + (["resolved", "no_access"] if recheck else [])
     report = ResolveReport()
+    courses = _config_courses(settings)
     with session_factory() as session:
         async with module.open_resolver(settings, session, transport=transport, retry_delay=retry_delay) as resolve:
             rows = session.execute(
@@ -63,7 +64,10 @@ async def resolve_links(
                 sync = ArtifactSync(session, settings, report.stats)
                 failed_before = report.stats.statuses["failed"]
                 try:
-                    await resolve(sync, url, _origin(session, link))
+                    origin = _origin(session, link)
+                    await resolve(sync, url, origin)
+                    if origin.course_id is None:
+                        _course_from_title(session, link, courses)
                     failed = report.stats.statuses["failed"] - failed_before
                     if failed:
                         # Раскрыто, но не всё скачалось: следующий обычный прогон повторит ссылку
@@ -90,6 +94,43 @@ async def resolve_links(
                 report.links[link.status] += 1
                 session.commit()
     return report
+
+
+def _config_courses(settings: Settings) -> list:
+    """Курсы из sources.yaml для угадывания курса по названию; без файла угадывания нет."""
+    from monitor.sources_config import load_sources
+
+    try:
+        return load_sources(settings.sources_file).courses
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def _course_from_title(session: Session, link: Link, courses: list) -> None:
+    """Сообщение со ссылкой курса не дало: курс по названию документа.
+
+    В названиях записей пар обычно есть дисциплина или фамилия преподавателя:
+    «Запись Цифровые технологии управления предприятием (Баженов О.В. СБ 10:15)».
+    """
+    from monitor.models import Course
+    from monitor.sources_config import guess_course
+
+    tops = session.scalars(
+        select(Artifact)
+        .join(ArtifactSource, ArtifactSource.artifact_id == Artifact.id)
+        .where(ArtifactSource.link_id == link.id, Artifact.parent_id.is_(None), Artifact.course_id.is_(None))
+    )
+    for art in tops:
+        cfg = guess_course(art.title or "", courses)
+        course = session.scalar(select(Course).where(Course.key == cfg.key)) if cfg else None
+        if course is None:
+            continue
+        stack = [art]
+        while stack:  # курс получают и файлы внутри записи
+            node = stack.pop()
+            if node.course_id is None:
+                node.course_id = course.id
+            stack.extend(session.scalars(select(Artifact).where(Artifact.parent_id == node.id)))
 
 
 def _origin(session: Session, link: Link) -> Origin:

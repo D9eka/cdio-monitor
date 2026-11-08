@@ -319,17 +319,52 @@ class ChecklistItem(Base):
 
 
 class Event(Base):
+    """Событие календаря. Для расписания из ЛК это «как написано в ЛК»: импорт его перезаписывает.
+
+    Правки пользователя («как на самом деле») лежат отдельно в event_overrides и импортом не затираются.
+    Пара, добавленная вручную, — событие без source_id.
+    """
+
     __tablename__ = "events"
+    __table_args__ = (UniqueConstraint("source_id", "external_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    source_id: Mapped[int | None] = mapped_column(ForeignKey("sources.id"), index=True)
+    external_id: Mapped[str | None] = mapped_column(String(255))  # id пары в ЛК
+    course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id"), index=True)
     kind: Mapped[str] = mapped_column(String(20))  # deadline / class / meeting
     title: Mapped[str] = mapped_column(String(500))
     # В концепте start/end; end — зарезервированное слово SQL
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    location: Mapped[str | None] = mapped_column(String(255))  # аудитория или BigBlueButton / Толк
+    teacher: Mapped[str | None] = mapped_column(String(255))
+    meta_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # Пары нет в свежем импорте (отменили в ЛК). Не удаляем: на неё могут ссылаться правки и записи
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"))
     caldav_uid: Mapped[str | None] = mapped_column(String(255))
+
+
+class EventOverride(Base):
+    """Ручная правка события: отменить, перенести, поменять место или преподавателя.
+
+    base_json — как событие выглядело в импорте в момент правки. Если импорт потом изменил пару
+    по-другому, правка становится конфликтом (status=conflict), а не тихо затирается или затирает.
+    Если импорт сам пришёл к тому же, что в правке, она помечается applied.
+    """
+
+    __tablename__ = "event_overrides"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id"), index=True)
+    action: Mapped[str] = mapped_column(String(20))  # cancel / edit
+    fields_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # что меняем: starts_at, location...
+    base_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(20), default="active")  # active / applied / conflict / undone
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Reminder(Base):
