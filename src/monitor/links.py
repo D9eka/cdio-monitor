@@ -52,7 +52,8 @@ def extract_urls(text: str | None, extra: Iterable[str] = ()) -> list[str]:
     found: list[str] = []
     for m in _URL_RE.finditer(text or ""):
         found.append(_trim(m.group(0)))
-    found.extend(extra)
+    for value in extra:
+        found.extend(_trim(v) for v in value.split())  # одно значение может нести несколько адресов
 
     seen: set[str] = set()
     result: list[str] = []

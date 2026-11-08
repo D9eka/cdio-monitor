@@ -94,6 +94,23 @@ class ArtifactSync:
         art.status = "stored"
         return art
 
+    async def bundle(
+        self,
+        folder: RemoteFile,
+        files: list[tuple[RemoteFile, Download]],
+        origin: Origin,
+        parent: Artifact | None = None,
+    ) -> Artifact:
+        """Папка с файлами за один вызов: запись пары, модуль курса, папка Диска.
+
+        Файлы, которых больше нет в списке, помечаются удалёнными. Список должен быть полным.
+        """
+        art = self.folder(folder, origin, parent)
+        for rf, download in files:
+            await self.file(rf, origin, download, parent=art)
+        self.missing(art, {rf.external_key for rf, _ in files})
+        return art
+
     def rebind_reuploads(self, parent: Artifact, listing: list[RemoteFile]) -> None:
         """Файл удалили и залили заново с тем же путём: у него новый ключ, но для нас это новая версия.
 

@@ -23,8 +23,10 @@ class _Extractor(HTMLParser):
         elif tag == "li":
             self.parts.append("\n- ")  # пункты списка подряд, без пустых строк между ними
         href = dict(attrs).get("href") if tag == "a" else None
-        if href and href.startswith(("http://", "https://")):
-            self.urls.append(href)
+        # В eLearn встречается href с двумя адресами через пробел: делим
+        for part in (href or "").split():
+            if part.startswith(("http://", "https://")):
+                self.urls.append(part)
 
     def handle_endtag(self, tag):
         if tag in _SKIP:

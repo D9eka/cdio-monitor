@@ -1,8 +1,7 @@
 """Резолверы ссылок: ссылка из сообщения → документы. Ядро выбирает ссылки и пишет статусы,
 резолвер конкретного типа только раскрывает одну ссылку.
 
-Модуль резолвера даёт open_resolver(settings, session, transport, retry_delay): асинхронный
-контекстный менеджер, который отдаёт функцию resolve(sync, url, origin).
+Контракт резолвера — OpenResolver в resolvers/base.py. Новый источник = модуль + строка в RESOLVERS.
 """
 
 import importlib
@@ -17,11 +16,16 @@ from sqlalchemy.orm import Session, sessionmaker
 from monitor.artifacts import ArtifactSync, Origin, SyncStats
 from monitor.config import Settings
 from monitor.models import Artifact, ArtifactSource, Item, Link, utcnow
-from monitor.resolvers.base import NoAccess
+from monitor.resolvers.base import NoAccess, NotARecording
 
 log = logging.getLogger(__name__)
 
-RESOLVERS = {"yadisk": "monitor.resolvers.yadisk", "elearn": "monitor.resolvers.elearn"}
+RESOLVERS = {
+    "yadisk": "monitor.resolvers.yadisk",
+    "elearn": "monitor.resolvers.elearn",
+    "bbb": "monitor.resolvers.bbb",
+    "tolk": "monitor.resolvers.tolk",
+}
 
 
 @dataclass
@@ -67,6 +71,10 @@ async def resolve_links(
                         report.errors.append(f"{url}: {link.error}")
                     else:
                         link.status, link.error = "resolved", None
+                except NotARecording as exc:
+                    session.rollback()
+                    link = session.get(Link, link_id)
+                    link.status, link.error = "skipped", str(exc)
                 except NoAccess as exc:
                     session.rollback()
                     link = session.get(Link, link_id)

@@ -276,7 +276,7 @@ def test_rate_limit_is_retried(factory, settings, disk):
 
 def test_failed_download_is_retried_without_recheck(factory, settings, disk):
     disk.folder(FOLDER, {"/a.txt": b"a", "/b.txt": b"b"})
-    disk.download_errors = [500]
+    disk.download_errors = [500] * 6  # больше, чем повторов: сбой стойкий
     post(factory, FOLDER)
     report = run(factory, settings, disk)
 

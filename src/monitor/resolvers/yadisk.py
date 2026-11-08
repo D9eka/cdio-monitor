@@ -3,7 +3,7 @@
 https://yandex.ru/dev/disk-api/doc/ru/reference/public
 """
 
-import asyncio
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from monitor.artifacts import ArtifactSync, Origin, RemoteFile
+from monitor.http import Forbidden, HttpSource
 from monitor.models import Artifact
 from monitor.resolvers.base import NoAccess
 
@@ -44,15 +45,14 @@ def parse_link(url: str) -> tuple[str, str | None]:
 
 class YaDiskClient:
     def __init__(self, http: httpx.AsyncClient, retries: int = 5, retry_delay: float = 2.0):
-        self.http = http
-        self.retries = retries
-        self.retry_delay = retry_delay
+        # Диск ограничивает частоту, особенно скачиваний: повторов больше, чем по умолчанию
+        self.src = HttpSource(http, retries=retries, retry_delay=retry_delay)
 
     async def meta(self, public_key: str, path: str | None = None, offset: int = 0) -> dict[str, Any]:
         params = {"public_key": public_key, "limit": PAGE, "offset": offset}
         if path:
             params["path"] = path
-        return (await self._get(API, params)).json()
+        return await self._get_json(API, params)
 
     async def list_dir(self, public_key: str, path: str | None) -> AsyncIterator[dict[str, Any]]:
         offset = 0
@@ -70,33 +70,14 @@ class YaDiskClient:
         params = {"public_key": public_key}
         if path:
             params["path"] = path
-        href = (await self._get(f"{API}/download", params)).json()["href"]
-        for attempt in range(self.retries + 1):
-            async with self.http.stream("GET", href, follow_redirects=True) as resp:
-                if resp.status_code == 429 and attempt < self.retries:
-                    await self._wait(resp, attempt)
-                    continue
-                resp.raise_for_status()
-                with target.open("wb") as f:
-                    async for chunk in resp.aiter_bytes(1024 * 1024):
-                        f.write(chunk)
-                return
+        href = (await self._get_json(f"{API}/download", params))["href"]
+        await self.src.download(href, target)
 
-    async def _get(self, url: str, params: dict) -> httpx.Response:
-        for attempt in range(self.retries + 1):
-            resp = await self.http.get(url, params=params)
-            if resp.status_code == 429 and attempt < self.retries:
-                await self._wait(resp, attempt)
-                continue
-            if resp.status_code in (403, 404):
-                raise NoAccess(_error_text(resp))
-            resp.raise_for_status()
-            return resp
-        raise RuntimeError("недостижимо")
-
-    async def _wait(self, resp: httpx.Response, attempt: int) -> None:
-        # Диск ограничивает частоту, особенно скачиваний: ждём, сколько просят, иначе 2, 4, 8, 16... с
-        await asyncio.sleep(float(resp.headers.get("Retry-After", self.retry_delay * 2**attempt)))
+    async def _get_json(self, url: str, params: dict) -> Any:
+        try:
+            return await self.src.get_json(url, params=params)
+        except Forbidden as exc:
+            raise NoAccess(_error_text(exc.body) or str(exc)) from None
 
 
 async def resolve_link(client: YaDiskClient, sync: ArtifactSync, url: str, origin: Origin) -> Artifact:
@@ -158,12 +139,12 @@ def _downloader(client: YaDiskClient, public_key: str, res: dict[str, Any]):
     return download
 
 
-def _error_text(resp: httpx.Response) -> str:
+def _error_text(body: str) -> str:
     try:
-        data = resp.json()
-        return data.get("description") or data.get("message") or resp.text
+        data = json.loads(body)
+        return data.get("description") or data.get("message") or body
     except ValueError:
-        return resp.text
+        return body
 
 
 @asynccontextmanager
