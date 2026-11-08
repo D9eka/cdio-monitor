@@ -1,6 +1,7 @@
-import { NavLink, Route, Routes } from "react-router-dom";
+import { Link, NavLink, Route, Routes } from "react-router-dom";
 import CoursePage from "./pages/Course";
 import CoursesPage from "./pages/Courses";
+import DigestPage from "./pages/Digest";
 import RecordingPage from "./pages/Recording";
 import SchedulePage from "./pages/Schedule";
 import SourcesPage from "./pages/Sources";
@@ -10,7 +11,6 @@ const NAV = [
   { to: "/", label: "Сегодня" },
   { to: "/courses", label: "Курсы" },
   { to: "/schedule", label: "Расписание" },
-  { to: "/sources", label: "Источники" },
 ];
 
 export default function App() {
@@ -29,6 +29,7 @@ export default function App() {
       <main>
         <Routes>
           <Route path="/" element={<TodayPage />} />
+          <Route path="/digest" element={<DigestPage />} />
           <Route path="/courses" element={<CoursesPage />} />
           <Route path="/courses/:id" element={<CoursePage />} />
           <Route path="/recordings/:id" element={<RecordingPage />} />
@@ -37,6 +38,9 @@ export default function App() {
           <Route path="*" element={<p className="muted">Такой страницы нет.</p>} />
         </Routes>
       </main>
+      <footer className="foot">
+        <Link to="/sources">Состояние источников</Link>
+      </footer>
     </div>
   );
 }

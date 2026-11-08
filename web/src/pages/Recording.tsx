@@ -56,9 +56,19 @@ export default function RecordingPage() {
           ))}
         </div>
       )}
+      <div className="tabs">
+        <button className="active">Слайды ({data.slides.length})</button>
+        <button disabled title="Появится с расшифровкой (этап 10)">
+          Расшифровка · скоро
+        </button>
+        <button disabled title="Появится вместе с LLM (этап 11)">
+          Кратко · скоро
+        </button>
+      </div>
+      {data.slides.length === 0 && <p className="muted">Слайдов у этой записи нет.</p>}
       {data.slides.length > 0 && (
         <>
-          <h3>Слайды ({data.slides.length}) — нажмите, чтобы перейти к моменту показа</h3>
+          <p className="muted small">Нажмите на слайд, чтобы перейти к моменту, когда его показывали.</p>
           <div className="slides">
             {data.slides.map((s) => (
               <button

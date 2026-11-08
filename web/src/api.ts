@@ -37,12 +37,52 @@ export type Pair = {
   ends_at: string | null;
   course: CourseRef | null;
   edited: boolean;
+  alert?: string | null;
+};
+
+export type Card = {
+  kind: "recording" | "assignment" | "assignment_changed" | "announcement" | "files" | "alert" | "teacher_message";
+  at: string;
+  day: string;
+  course: CourseRef | null;
+  courses?: CourseRef[];
+  title: string;
+  teacher: string | null;
+  author?: string | null;
+  text?: string;
+  due?: string | null;
+  changes?: { field: string; before?: string | null; after?: string | null }[];
+  duration_s?: number | null;
+  folder?: string | null;
+  updated?: boolean;
+  files?: { id: number; title: string; size: number | null }[];
+  links?: { url: string; kind: string }[];
+  target?: { type: "recording"; id: number } | { type: "url"; url: string | null };
+};
+
+export type DigestDay = { day: string; count: number; groups: { course: CourseRef | null; cards: Card[] }[] };
+
+export type NowPair = {
+  id: number;
+  title: string;
+  starts_at: string;
+  ends_at: string | null;
+  location: string | null;
+  teacher: string | null;
+  course: CourseRef | null;
+  status: string;
+  minutes_left?: number;
+  minutes_to_start?: number;
+  alerts?: { title: string; at: string }[];
+  join_url?: string | null;
+  online?: boolean;
+  last_recording?: { id: number; start: string | null } | null;
 };
 
 export type Today = {
-  pairs: Pair[];
-  changes: { kind: string; at: string; artifact: ArtifactInfo; recording: boolean; start: string | null }[];
-  news: Item[];
+  now: { state: "current" | "soon" | "none"; pair: NowPair | null; next_day: { day: string; pairs: NowPair[] } | null };
+  teachers: Card[];
+  day: DigestDay | null;
 };
 
 export type CourseSummary = CourseRef & {
@@ -96,7 +136,11 @@ export const api = {
   feed: (id: number, offset: number) => request<{ total: number; items: Item[] }>(`/api/courses/${id}/feed?offset=${offset}`),
   materials: (id: number) => request<MaterialGroup[]>(`/api/courses/${id}/materials`),
   recording: (id: number) => request<Recording>(`/api/recordings/${id}`),
-  schedule: (days = 14, back = 0) => request<Pair[]>(`/api/schedule?days=${days}&back=${back}`),
+  schedule: (start: string, days = 7) => request<Pair[]>(`/api/schedule?start=${start}&days=${days}`),
+  digest: (before?: string, courseId?: number) =>
+    request<{ days: DigestDay[]; next_before: string | null }>(
+      `/api/digest?days=5${before ? `&before=${before}` : ""}${courseId ? `&course_id=${courseId}` : ""}`,
+    ),
   sources: () => request<SourcesStatus>("/api/sources"),
   cancel: (id: number, note?: string) => post(`/api/schedule/${id}/cancel`, { note }),
   move: (id: number, body: { starts_at?: string; location?: string; teacher?: string; note?: string }) =>

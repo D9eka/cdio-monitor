@@ -111,3 +111,60 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--lin
   .pair-time .muted { display: inline; }
   th:nth-child(3), td:nth-child(3) { display: none; }
 }
+
+/* --- главная и сводки --- */
+.section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.button-link { display: inline-block; padding: 0.35em 0.8em; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.button-link.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.warn { color: var(--warn); }
+
+.now { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 12px; padding: 12px 14px; }
+.now-current { border-left-color: var(--ok); }
+.now-when { font-size: 0.85rem; color: var(--muted); }
+.now-title { font-size: 1.15rem; font-weight: 600; margin: 2px 0; }
+.now-alert { margin: 6px 0; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 12%, transparent); font-size: 0.9rem; }
+.now-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 10px; }
+
+.teacher-row { margin-bottom: 10px; }
+.teacher-who { margin-bottom: 2px; }
+
+.ucard { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin-bottom: 6px; }
+.ucard-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 0.85rem; }
+.ucard-label { font-weight: 600; }
+.ucard-title { margin: 2px 0; }
+.ucard-text { color: var(--muted); font-size: 0.9rem; white-space: pre-wrap; }
+.ucard-alert { border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
+.ucard-recording .ucard-label { color: var(--accent); }
+.ucard-assignment .ucard-label, .ucard-assignment_changed .ucard-label { color: var(--warn); }
+
+.digest-day { margin-bottom: 18px; }
+.digest-group { margin: 6px 0 10px; }
+.digest-course { font-weight: 600; margin: 6px 0 4px; }
+
+.foot { margin-top: 40px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 0.85rem; }
+
+/* --- календарь --- */
+.week { display: grid; grid-template-columns: 48px repeat(7, 1fr); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--card); }
+.week-head { height: 32px; padding: 6px; font-size: 0.85rem; font-weight: 600; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.week-hours .week-hour { font-size: 0.72rem; color: var(--muted); padding: 2px 4px; border-top: 1px dashed var(--line); }
+.week-day { border-left: 1px solid var(--line); min-width: 0; }
+.week-today { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.week-body { position: relative; background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 47px, var(--line) 47px, var(--line) 48px); }
+.week-pair {
+  position: absolute; left: 3px; right: 3px; display: flex; flex-direction: column; gap: 1px; overflow: hidden; text-align: left;
+  font-size: 0.72rem; line-height: 1.2; padding: 3px 5px; border-radius: 6px;
+  background: hsl(var(--h) 70% 92%); border: 1px solid hsl(var(--h) 55% 70%); color: #1d2330;
+}
+.week-pair .muted { color: #555; }
+.week-pair.pair-cancelled, .week-pair.pair-removed { opacity: 0.5; text-decoration: line-through; }
+.week-pair.pair-conflict { border: 2px solid var(--warn); }
+@media (prefers-color-scheme: dark) { .week-pair { background: hsl(var(--h) 35% 26%); border-color: hsl(var(--h) 40% 45%); color: #e6e8ee; } .week-pair .muted { color: #b9bfcc; } }
+
+.day-strip { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-bottom: 10px; }
+.day-strip button { display: flex; flex-direction: column; align-items: center; padding: 6px 0; font-size: 0.8rem; position: relative; }
+.day-strip button.active { border-color: var(--accent); color: var(--accent); }
+.day-strip .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); margin-top: 2px; }
+
+.modal-back { position: fixed; inset: 0; background: rgb(0 0 0 / 40%); display: flex; align-items: center; justify-content: center; z-index: 10; padding: 16px; }
+.modal { background: var(--bg); border-radius: 12px; padding: 16px; width: min(520px, 100%); max-height: 90vh; overflow: auto; position: relative; }
+.modal-close { position: absolute; top: 8px; right: 12px; }

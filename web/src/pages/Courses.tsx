@@ -12,8 +12,10 @@ export default function CoursesPage() {
     <div className="grid">
       {courses.map((c) => (
         <Link key={c.id} to={`/courses/${c.id}`} className="tile">
-          <strong>{c.short}</strong>
-          <span>{c.name}</span>
+          <strong>
+            {c.name}
+            {c.short && c.short !== c.name && <span className="muted"> ({c.short})</span>}
+          </strong>
           {c.teacher && <span className="muted">{c.teacher}</span>}
           <span className="muted small">
             сообщений {c.items} · файлов {c.files} · записей пар {c.recordings}

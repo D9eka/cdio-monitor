@@ -15,7 +15,9 @@ export default function CoursePage() {
   return (
     <>
       <h2>
-        {data.name} {data.status !== "active" && <span className="badge">{data.status}</span>}
+        {data.name}
+        {data.short && data.short !== data.name && <span className="muted"> ({data.short})</span>}{" "}
+        {data.status !== "active" && <span className="badge">{data.status}</span>}
       </h2>
       {data.teacher && <p className="muted">{data.teacher}</p>}
       <div className="tabs">

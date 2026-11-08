@@ -13,7 +13,7 @@ from monitor.connectors.base import RawItem
 from monitor.db import Base, make_engine, make_session_factory
 from monitor.ingest import save_items
 from monitor.models import Artifact, Blob, Event
-from monitor.schedule import ensure_source
+from monitor.schedule import LOCAL_TZ, ensure_source
 from monitor.sources_config import SourcesFile, apply_sources, ensure_owner
 from monitor.storage import BlobStore
 
@@ -141,8 +141,19 @@ def test_schedule_edits_through_api(client):
     assert any(p["id"] == added["id"] and p["manual"] for p in c.get("/api/schedule?days=3").json())
 
 
-def test_today(client):
+def test_today_and_digest(client):
     c, _ = client
     today = c.get("/api/today").json()
-    assert set(today) == {"pairs", "changes", "news"}
-    assert today["news"][0]["author"] == "Шолина"
+    assert set(today) == {"now", "teachers", "day"}
+    assert today["now"]["state"] in ("soon", "none")  # пара через 3 часа: на границе «скоро»
+    digest = c.get("/api/digest?days=3").json()
+    assert set(digest) == {"days", "next_before"}
+
+
+def test_schedule_week(client):
+    c, _ = client
+    start = datetime.now(UTC).astimezone(LOCAL_TZ).date()
+    week = c.get(f"/api/schedule?start={start.isoformat()}&days=7").json()
+    assert len(week) == 1 and "alert" in week[0]
+    later = c.get(f"/api/schedule?start={(start + timedelta(days=8)).isoformat()}&days=7").json()
+    assert later == []

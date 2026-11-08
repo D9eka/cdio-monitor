@@ -1,7 +1,7 @@
 """Разделы сайта: сегодня, курсы, записи пар, расписание, источники. Только чтение, кроме правок расписания."""
 
 from collections import Counter
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -10,8 +10,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from monitor.api.deps import current_user, get_session
-from monitor.models import Artifact, ArtifactEvent, Course, Event, EventOverride, Item, Link, Source, User
+from monitor.models import Artifact, Course, Event, EventOverride, Item, Link, Source, User
 from monitor.schedule import LOCAL_TZ, add_override, effective, reevaluate
+from monitor.updates import build_cards, daily_digest, latest_teacher_actions, now_block
 
 router = APIRouter(prefix="/api")
 
@@ -30,6 +31,7 @@ def _aware(dt: datetime | None) -> datetime | None:
 
 def _course(c: Course | None) -> dict | None:
     return {"id": c.id, "key": c.key, "name": c.name, "short": c.short_name or c.name} if c else None
+
 
 
 def _item(i: Item, sources: dict[int, Source], courses: dict[int, Course]) -> dict:
@@ -80,41 +82,28 @@ def _schedule_row(row: dict, courses: dict[int, Course]) -> dict:
             "course": _course(courses.get(row["course_id"])), "edited": bool(row["overrides"])}
 
 
-# --- сегодня ---
+# --- главная ---
 
 
 @router.get("/today")
 def today(session: Session = Depends(get_session), user: User = Depends(current_user)) -> dict:
-    _, courses = _maps(session)
-    sources, _ = _maps(session)
-    now = datetime.now(LOCAL_TZ)
-    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    pairs = effective(session, user, day_start.astimezone(UTC), (day_start + timedelta(days=2)).astimezone(UTC))
-
-    since = datetime.now(UTC) - timedelta(days=14)
-    # Папки записей одним запросом: файлы внутри записи не показываем по одному, запись — одно событие
-    recording_ids = {a.id for a in session.scalars(select(Artifact).where(Artifact.kind == "folder")) if _is_recording(a)}
-    changes = []
-    for event, art in session.execute(
-        select(ArtifactEvent, Artifact).join(Artifact, Artifact.id == ArtifactEvent.artifact_id)
-        .where(ArtifactEvent.at >= since).order_by(ArtifactEvent.at.desc()).limit(2000)
-    ):
-        if art.parent_id in recording_ids or (art.kind == "folder" and art.id not in recording_ids):
-            continue
-        recording = art.id in recording_ids
-        changes.append({"kind": event.kind, "at": _aware(event.at), "artifact": _artifact(art, courses),
-                        "recording": recording, "start": (art.meta_json or {}).get("start") if recording else None})
-        if len(changes) >= 30:
-            break
-
-    news = session.scalars(
-        select(Item).where(Item.created_at >= since).order_by(Item.created_at.desc()).limit(30)
-    )
+    """Прямо сейчас, последнее от преподавателей и сводка за последний день, когда что-то было."""
+    now = datetime.now(UTC)
+    tomorrow = (now.astimezone(LOCAL_TZ) + timedelta(days=1)).date()
+    digest = daily_digest(session, tomorrow, days=1)
     return {
-        "pairs": [_schedule_row(r, courses) for r in pairs],
-        "changes": changes,
-        "news": [_item(i, sources, courses) for i in news],
+        "now": now_block(session, user, now),
+        "teachers": latest_teacher_actions(session, now),
+        "day": digest["days"][0] if digest["days"] else None,
     }
+
+
+@router.get("/digest")
+def digest(before: date | None = None, days: int = 7, course_id: int | None = None,
+           session: Session = Depends(get_session)) -> dict:
+    """Сводки по дням, сверху новые; before — с какого дня (не включая) листать дальше."""
+    start = before or (datetime.now(UTC).astimezone(LOCAL_TZ) + timedelta(days=1)).date()
+    return daily_digest(session, start, days=min(days, 30), course_id=course_id)
 
 
 # --- курсы ---
@@ -218,11 +207,20 @@ def recording(artifact_id: int, session: Session = Depends(get_session)) -> dict
 
 
 @router.get("/schedule")
-def schedule(days: int = 14, back: int = 0, session: Session = Depends(get_session), user: User = Depends(current_user)) -> list[dict]:
+def schedule(start: date | None = None, days: int = 7, session: Session = Depends(get_session),
+             user: User = Depends(current_user)) -> list[dict]:
+    """Пары с даты start (по умолчанию сегодня) на days дней; у пар с оповещением из чата — alert."""
     _, courses = _maps(session)
-    now = datetime.now(LOCAL_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
-    rows = effective(session, user, (now - timedelta(days=back)).astimezone(UTC), (now + timedelta(days=days)).astimezone(UTC))
-    return [_schedule_row(r, courses) for r in rows]
+    first = start or datetime.now(LOCAL_TZ).date()
+    begin = datetime(first.year, first.month, first.day, tzinfo=LOCAL_TZ).astimezone(UTC)
+    rows = [_schedule_row(r, courses) for r in effective(session, user, begin, begin + timedelta(days=days))]
+    # Оповещение относится к паре, если оно про её курс и написано в день пары или накануне
+    alerts = [c for c in build_cards(session, begin - timedelta(days=2), begin + timedelta(days=days)) if c["kind"] == "alert"]
+    for row in rows:
+        cid = row["course"]["id"] if row["course"] else None
+        row["alert"] = next((a["title"] for a in alerts if cid in [x["id"] for x in a["courses"]]
+                             and timedelta(0) <= row["starts_at"] - a["at"] <= timedelta(hours=36)), None)
+    return rows
 
 
 class MoveBody(BaseModel):
