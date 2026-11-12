@@ -26,7 +26,7 @@ MIN_STEM = 4
 
 @dataclass
 class Hit:
-    type: str  # document / slide / item
+    type: str  # document / slide / transcript / item
     id: int  # документ или запись
     title: str
     course: dict | None
@@ -105,6 +105,9 @@ def _course(c: Course | None) -> dict | None:
 
 
 def _artifact_hit(session: Session, art: Artifact, courses: dict, snip: str, locator: dict | None, rank: float) -> Hit:
+    if recording_info(art) is not None:  # расшифровка пары: куски самой записи с таймкодом
+        return Hit("transcript", art.id, art.title or "Запись пары", _course(courses.get(art.course_id)), snip, locator,
+                   rank, extra={"recording_id": art.id})
     parent = session.get(Artifact, art.parent_id) if art.parent_id else None
     if parent is not None and recording_info(parent) is not None:
         return Hit("slide", art.id, parent.title or "Запись пары", _course(courses.get(art.course_id)), snip, locator, rank,

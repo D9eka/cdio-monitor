@@ -49,7 +49,15 @@ export type Pair = {
   summary?: Card[];
 };
 
-export type RecordingBrief = { id: number; title: string | null; start: string | null; duration_s: number | null; slides: number };
+export type RecordingBrief = {
+  id: number;
+  title: string | null;
+  start: string | null;
+  duration_s: number | null;
+  slides: number;
+  transcript: boolean;
+  markers: number;
+};
 
 export type Deadline = {
   kind: "deadline";
@@ -135,6 +143,7 @@ export type Recording = RecordingSummary & {
   playback: string | null;
   videos: ArtifactInfo[];
   slides: { id: number; n: number; shown: [number, number][]; text_id: number | null }[];
+  transcript: Transcript | null;
 };
 
 export type SourcesStatus = {
@@ -142,6 +151,7 @@ export type SourcesStatus = {
   links: { kind: string; status: string; count: number }[];
   files: { origin: string; status: string; count: number }[];
   texts: { status: string; count: number }[];
+  transcripts: { status: string; count: number; hours: number }[];
 };
 
 export type SyncJob = {
@@ -220,7 +230,7 @@ export type DocumentText = {
 };
 
 export type SearchHit = {
-  type: "document" | "slide" | "item";
+  type: "document" | "slide" | "transcript" | "item";
   id: number;
   title: string;
   course: { id: number; name: string; short: string; active: boolean } | null;
@@ -228,4 +238,13 @@ export type SearchHit = {
   locator: Locator | null;
   hits: number;
   extra: { recording_id?: number; kind?: string; folder?: string | null; url?: string | null; author?: string | null; source?: string | null; at?: string | null };
+};
+
+export type Transcript = {
+  status: "ok" | "empty" | "no_video" | "no_access" | "failed";
+  source: "whisper" | "kontur" | null;
+  model: string | null;
+  error: string | null;
+  markers: { t: number; word: string; text: string }[];
+  segments: { t: number; end: number | null; text: string }[];
 };

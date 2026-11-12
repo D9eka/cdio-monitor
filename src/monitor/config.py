@@ -48,6 +48,14 @@ class Settings(BaseSettings):
     tessdata_dir: Path = Path("data/tessdata")  # модели rus и eng; нет папки — модели самого Tesseract
     ocr_langs: str = "rus+eng"
 
+    # Расшифровка пар: whisper.cpp, собранный под видеокарту (Vulkan), см. docs/ACCESS.md
+    whisper_cli: Path = Path("data/whisper/bin/whisper-cli.exe")
+    whisper_model: Path = Path("data/whisper/models/ggml-large-v3-turbo.bin")
+    whisper_vad_model: Path | None = Path("data/whisper/models/ggml-silero-v5.1.2.bin")
+    whisper_threads: int = 4  # потоки процессора на то, что не ушло на видеокарту
+    # Автообновление само расшифровывает новые записи. По умолчанию нет: это часы работы видеокарты
+    auto_transcribe: bool = False
+
     llm_base_url: str | None = None
     llm_api_key: str | None = None
     llm_model: str | None = None

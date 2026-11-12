@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, type CourseSummary, type SearchHit } from "../api";
 import { CourseTag, Loading, Snippet, locatorAnchor, locatorLabel } from "../components";
-import { dateTime } from "../format";
+import { clock, dateTime } from "../format";
 
-const TYPE: Record<SearchHit["type"], string> = { document: "📄", slide: "🎬", item: "💬" };
+const TYPE: Record<SearchHit["type"], string> = { document: "📄", slide: "🎬", transcript: "🎙", item: "💬" };
 
 // Поиск по документам, слайдам записей, сообщениям и заданиям
 export default function SearchPage() {
@@ -64,7 +64,7 @@ export default function SearchPage() {
 }
 
 function hitLink(h: SearchHit, q: string): { to?: string; href?: string } {
-  if (h.type === "slide" && h.extra.recording_id)
+  if ((h.type === "slide" || h.type === "transcript") && h.extra.recording_id)
     return { to: `/recordings/${h.extra.recording_id}${h.locator?.t != null ? `?t=${Math.floor(h.locator.t)}` : ""}` };
   if (h.type === "document") return { to: `/documents/${h.id}?q=${encodeURIComponent(q)}#${locatorAnchor(h.locator)}` };
   return h.extra.url ? { href: h.extra.url } : {};
@@ -83,6 +83,7 @@ function ResultCard({ hit, q }: { hit: SearchHit; q: string }) {
   );
   const where = [
     locatorLabel(hit.locator),
+    hit.type === "transcript" && hit.locator?.t != null ? `на ${clock(hit.locator.t)}` : null,
     hit.extra.folder,
     hit.type === "item" && hit.extra.source === "telegram" ? "Telegram" : hit.type === "item" ? "eLearn" : null,
     hit.extra.author,

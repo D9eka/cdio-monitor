@@ -56,6 +56,7 @@ class AutoSync:
 
     def __post_init__(self):
         self._lock = threading.Lock()
+        self._locks: dict[str, threading.Lock] = {}
         self._scheduler = BackgroundScheduler(timezone=UTC)
         every = self.settings.auto_sync_minutes
         self.add("elearn", "eLearn: записи, сроки, файлы", every, sync_elearn)
@@ -67,9 +68,14 @@ class AutoSync:
         self.add("texts", "Текст из документов и OCR", every, normalize_texts)
         self.add("schedule", "Расписание из ЛК", RARE_HOURS * 60, sync_lk)
         self.add("recheck", "Обновления на Яндекс.Диске", RARE_HOURS * 60, recheck_yadisk)
+        if self.settings.auto_transcribe:
+            self.add("transcribe", "Расшифровка новых записей пар", every, transcribe_new, own_lock=True)
 
-    def add(self, name: str, title: str, every_minutes: int, job: Job) -> None:
+    def add(self, name: str, title: str, every_minutes: int, job: Job, own_lock: bool = False) -> None:
+        """own_lock — долгая задача (расшифровка) со своей блокировкой: не держит eLearn и ссылки часами."""
         self.jobs[name] = (JobState(name, title, every_minutes), job)
+        if own_lock:
+            self._locks[name] = threading.Lock()
 
     def start(self, first_delay: timedelta = timedelta(minutes=1)) -> None:
         first = datetime.now(UTC) + first_delay
@@ -89,7 +95,7 @@ class AutoSync:
 
     def run(self, name: str) -> None:
         state, job = self.jobs[name]
-        with self._lock:
+        with self._locks.get(name, self._lock):
             state.running, state.last_started = True, datetime.now(UTC)
             try:
                 state.result, state.ok = job(self.settings, self.session_factory), True
@@ -197,3 +203,15 @@ def _mark_expired(session_factory: sessionmaker[Session], source_type: str) -> N
         for s in session.scalars(select(Source).where(Source.type == source_type)):
             s.last_status = "auth_expired"
         session.commit()
+
+
+def transcribe_new(settings: Settings, session_factory: sessionmaker[Session]) -> str:
+    """Одна новая запись за прогон (за AUTO_RESOLVE_DAYS), видеокарта остальное время свободна."""
+    from monitor.transcribe.engine import find_whisper
+    from monitor.transcribe.run import transcribe_pending
+
+    engine = find_whisper(settings)
+    if engine is None:
+        raise RuntimeError("whisper.cpp не собран или нет модели: см. docs/ACCESS.md")
+    stats = transcribe_pending(session_factory, settings.blobs_dir, engine, limit=1, since=fresh_since(settings))
+    return ", ".join(f"{k} {v}" for k, v in stats.statuses.items()) or "новых записей нет"

@@ -163,8 +163,10 @@ def _recording_brief(session: Session, art: Artifact) -> dict:
     info = recording_info(art) or {}
     children = session.scalars(select(Artifact).where(Artifact.parent_id == art.id))
     slides = sum(1 for a in children if "slide" in (a.meta_json or {}) and a.kind != "document")
+    transcript = info.get("transcript") or {}
     return {"id": art.id, "title": art.title, "start": info.get("start"), "duration_s": info.get("duration_s"),
-            "slides": slides}
+            "slides": slides, "transcript": transcript.get("status") == "ok",
+            "markers": len(transcript.get("markers") or [])}
 
 
 # --- главная ---

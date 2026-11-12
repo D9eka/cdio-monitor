@@ -213,3 +213,20 @@ def test_document_text_and_search(client):
     assert hit["type"] == "document" and hit["id"] == doc_id and "\x02" in hit["snippet"]
     files = c.get(f"/api/courses/{page['course']['id']}/materials").json()
     assert any(f["text_status"] == "ok" for g in files for f in g["files"])
+
+
+def test_recording_with_transcript(client):
+    c, factory = client
+    from monitor.transcribe.engine import Segment
+    from monitor.transcribe.run import save_transcript
+
+    with factory() as s:
+        folder = s.scalar(select(Artifact).where(Artifact.kind == "folder"))
+        save_transcript(s, folder, [Segment(0, 3, "Начинаем"), Segment(61, 64, "Задание: эссе к пятнице")], "whisper", "x", "test")
+        s.commit()
+        folder_id = folder.id
+    rec = c.get(f"/api/recordings/{folder_id}").json()
+    assert [x["text"] for x in rec["transcript"]["segments"]] == ["Начинаем", "Задание: эссе к пятнице"]
+    assert rec["transcript"]["markers"][0]["t"] == 61
+    summary = c.get("/api/sources").json()["transcripts"]
+    assert summary == [{"status": "ok", "count": 1, "hours": 1.5}]

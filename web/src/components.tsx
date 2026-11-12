@@ -219,6 +219,8 @@ export function PairCard({ pair, editable, onChange }: { pair: Pair; editable?: 
             <Link to={`/recordings/${pair.recording.id}`} className="button-link primary">
               ▶ Запись · {duration(pair.recording.duration_s)}
               {pair.recording.slides > 0 && ` · слайдов ${pair.recording.slides}`}
+              {pair.recording.transcript && " · есть расшифровка"}
+              {pair.recording.markers > 0 && ` · ⚑ ${pair.recording.markers}`}
             </Link>
           ) : (
             <span className="muted small">Записи этой пары нет</span>

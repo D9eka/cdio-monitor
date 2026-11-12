@@ -584,6 +584,94 @@ def normalize(
         typer.echo("Остальное — при следующем запуске")
 
 
+def fmt_duration(seconds: float) -> str:
+    seconds = int(seconds or 0)
+    h, m = seconds // 3600, seconds % 3600 // 60
+    return f"{h} ч {m} мин" if h else f"{m} мин {seconds % 60} с"
+
+
+@app.command()
+def transcribe(
+    limit: int = typer.Option(0, help="Сколько записей расшифровать за раз; 0 — все"),
+    all_: bool = typer.Option(False, "--all", help="И записи прошлых семестров (по умолчанию за 120 дней)"),
+    with_tolk: bool = typer.Option(False, "--with-tolk", help="И записи Толка, если их расшифровку не удалось импортировать"),
+) -> None:
+    """Расшифровать записи пар на видеокарте (whisper.cpp): свежие первыми. Прервать можно в любой момент."""
+    from monitor.db import make_session_factory, upgrade_db
+    from monitor.transcribe.engine import find_whisper
+    from monitor.transcribe.run import transcribe_pending
+
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    settings = get_settings()
+    engine = find_whisper(settings)
+    if engine is None:
+        _fail(f"whisper.cpp не найден ({settings.whisper_cli}) или нет модели ({settings.whisper_model}). См. docs/ACCESS.md")
+    upgrade_db(settings.database_url)
+    since = None if all_ else datetime.now(UTC) - timedelta(days=120)
+
+    def progress(folder, transcript) -> None:
+        took, seconds = transcript.get("took_s") or 0, transcript.get("seconds") or 0
+        speed = f", {seconds / took:.1f}× быстрее записи" if took else ""
+        marks = len(transcript.get("markers") or [])
+        line = f"{folder.title}: {transcript.get('status')}, {fmt_duration(seconds)} за {fmt_duration(took)}{speed}"
+        typer.echo(line + (f", меток «возможно задание» {marks}" if marks else "") +
+                   (f". {transcript['error']}" if transcript.get("error") else ""))
+
+    typer.echo(f"Движок: {engine.name}. Ctrl+C — остановить, готовые записи сохранятся.")
+    stats = transcribe_pending(make_session_factory(), settings.blobs_dir, engine, limit=limit or None, since=since,
+                               external=with_tolk, progress=progress)
+    if not stats.statuses:
+        typer.echo("Все записи уже расшифрованы")
+        return
+    typer.echo("Итог: " + ", ".join(f"{k} {v}" for k, v in stats.statuses.items()) +
+               f"; {fmt_duration(stats.audio_seconds)} записи за {fmt_duration(stats.work_seconds)}")
+
+
+tolk_app = typer.Typer(help="Контур.Толк: готовые расшифровки записей", no_args_is_help=True)
+app.add_typer(tolk_app, name="tolk")
+
+
+@tolk_app.command("login")
+def tolk_login(browser: str = typer.Option("auto", "--browser", help="auto, chrome или msedge")) -> None:
+    """Войти в Контур в окне браузера (профиль сохраняется в data/browser/kontur). Вошли — закройте окно."""
+    from monitor.browser_login import LoginError
+    from monitor.db import make_session_factory, upgrade_db
+    from monitor.transcribe.kontur import login, tolk_recordings
+
+    settings = get_settings()
+    upgrade_db(settings.database_url)
+    with make_session_factory()() as session:
+        folders = tolk_recordings(session, only_missing=False)
+    if not folders:
+        _fail("Записей Толка с расшифровкой нет: сначала monitor resolve tolk")
+    typer.echo("Открываю страницу расшифровки. Войдите в Контур, дождитесь текста расшифровки и закройте окно.")
+    try:
+        asyncio.run(login(settings, folders[0].meta_json["transcription_url"], browser))
+    except LoginError as exc:
+        _fail(str(exc))
+    typer.echo("Готово. Теперь: monitor tolk transcripts")
+
+
+@tolk_app.command("transcripts")
+def tolk_transcripts(browser: str = typer.Option("auto", "--browser", help="auto, chrome или msedge")) -> None:
+    """Импортировать готовые расшифровки записей Толка (нужен monitor tolk login)."""
+    from monitor.db import make_session_factory, upgrade_db
+    from monitor.transcribe.kontur import fetch_transcripts
+
+    settings = get_settings()
+    upgrade_db(settings.database_url)
+    with make_session_factory()() as session:
+        report = asyncio.run(fetch_transcripts(session, settings, browser))
+    for title in report.imported:
+        typer.echo(f"Импортировано: {title}")
+    for title in report.problems:
+        typer.secho(f"Нет расшифровки: {title}", fg=typer.colors.YELLOW)
+    if report.need_login:
+        typer.secho("Контур не отдаёт данные: выполните monitor tolk login", fg=typer.colors.YELLOW)
+    if not report.imported and not report.problems:
+        typer.echo("Все расшифровки Толка уже импортированы")
+
+
 @app.command()
 def web(port: int = typer.Option(8000, help="Порт"), open_browser: bool = typer.Option(True, "--open/--no-open")) -> None:
     """Запустить сайт на этом компьютере (только 127.0.0.1, снаружи недоступен)."""

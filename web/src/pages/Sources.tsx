@@ -29,6 +29,15 @@ const TEXT_STATUS: Record<string, string> = {
   failed: "ошибка",
 };
 
+const TRANSCRIPT_STATUS: Record<string, string> = {
+  ok: "расшифровано",
+  pending: "ждёт расшифровки",
+  empty: "речи нет",
+  no_video: "нет видео",
+  no_access: "Контур не отдал",
+  failed: "ошибка",
+};
+
 export default function SourcesPage() {
   const { data, error } = useLoad(api.sources, []);
   if (!data) return <Loading error={error} />;
@@ -73,6 +82,20 @@ export default function SourcesPage() {
           ))}
         </tbody>
       </table>
+
+      <h2>Расшифровка записей пар</h2>
+      <table>
+        <tbody>
+          {data.transcripts.map((t) => (
+            <tr key={t.status}>
+              <td>{TRANSCRIPT_STATUS[t.status] ?? t.status}</td>
+              <td>{t.count}</td>
+              <td className="muted">{t.hours} ч</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted small">Расшифровать: monitor transcribe (видеокарта). Толк: monitor tolk login, затем monitor tolk transcripts.</p>
 
       <h2>Текст из файлов</h2>
       <table>

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from monitor.api.deps import current_user, get_session
 from monitor.artifacts import is_recording, recording_info
-from monitor.models import Artifact, ArtifactSource, Course, Event, EventOverride, Item, Link, Source, User
+from monitor.models import Artifact, ArtifactSource, Chunk, Course, Event, EventOverride, Item, Link, Source, User
 from monitor.pairs import Calendar, day_bounds, needs_login, today_block
 from monitor.schedule import BELLS, LOCAL_TZ, add_override, reevaluate
 from monitor.updates import daily_digest, latest_teacher_actions
@@ -221,6 +221,23 @@ def _recording(a: Artifact, courses: dict[int, Course] | None = None) -> dict:
     return {**_artifact(a, courses), "start": info.get("start"), "duration_s": info.get("duration_s")}
 
 
+def _transcript(session: Session, folder: Artifact) -> dict | None:
+    """Расшифровка записи: абзацы с таймкодами и метки «возможно задание»; None — её ещё нет."""
+    info = (recording_info(folder) or {}).get("transcript")
+    if not info:
+        return None
+    chunks = session.scalars(select(Chunk).where(Chunk.artifact_id == folder.id).order_by(Chunk.position))
+    return {
+        "status": info.get("status"),
+        "source": info.get("source"),
+        "model": info.get("model"),
+        "error": info.get("error"),
+        "markers": info.get("markers") or [],
+        "segments": [{"t": (c.locator or {}).get("t", 0), "end": (c.locator or {}).get("end"), "text": c.text or ""}
+                     for c in chunks],
+    }
+
+
 @router.get("/recordings/{artifact_id}")
 def recording(artifact_id: int, session: Session = Depends(get_session)) -> dict:
     folder = session.get(Artifact, artifact_id)
@@ -244,6 +261,7 @@ def recording(artifact_id: int, session: Session = Depends(get_session)) -> dict
     return {
         **_recording(folder, courses),
         "playback": (folder.meta_json or {}).get("playback"),
+        "transcript": _transcript(session, folder),
         "videos": [_artifact(v) for v in videos],
         "slides": slides,
     }
@@ -390,4 +408,22 @@ def sources_status(session: Session = Depends(get_session)) -> dict:
         "links": [{"kind": k, "status": st, "count": n} for (k, st), n in sorted(links.items())],
         "files": [{"origin": key.split("|")[0], "status": key.split("|")[1], "count": n} for key, n in sorted(files.items())],
         "texts": [{"status": st, "count": n} for st, n in texts.most_common()],
+        "transcripts": _transcripts_summary(_recording_folders(session)),
     }
+
+
+def _recording_folders(session: Session) -> list[Artifact]:
+    return [a for a in session.scalars(select(Artifact).where(Artifact.kind == "folder", Artifact.removed_at.is_(None)))
+            if is_recording(a)]
+
+
+def _transcripts_summary(recordings: list[Artifact]) -> list[dict]:
+    """Сколько записей расшифровано и сколько часов ещё ждёт."""
+    counts: Counter = Counter()
+    hours: Counter = Counter()
+    for rec in recordings:
+        info = recording_info(rec) or {}
+        status = (info.get("transcript") or {}).get("status", "pending")
+        counts[status] += 1
+        hours[status] += (info.get("duration_s") or 0) / 3600
+    return [{"status": st, "count": n, "hours": round(hours[st], 1)} for st, n in counts.most_common()]
