@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     archive_max_files: int = 5000
     archive_max_depth: int = 3
 
+    # Автообновление, пока работает сайт: раз в столько минут eLearn и ссылки (ЛК и Диск — реже). 0 — выключено
+    auto_sync_minutes: int = 60
+    # Автообновление раскрывает ссылки только из сообщений за столько дней (по дате сообщения или правки).
+    # Старое качается вручную: monitor resolve. 0 — без ограничения
+    auto_resolve_days: int = 60
+
     llm_base_url: str | None = None
     llm_api_key: str | None = None
     llm_model: str | None = None

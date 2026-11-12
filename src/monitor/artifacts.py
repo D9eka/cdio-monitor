@@ -68,6 +68,31 @@ class Origin:
 
 
 @dataclass
+class Recording:
+    """Запись пары: когда шла. По времени и курсу запись находит свою пару в расписании."""
+
+    start: datetime | None
+    end: datetime | None = None
+    duration_s: int | None = None
+
+    def as_meta(self) -> dict[str, Any]:
+        return {"start": self.start.isoformat() if self.start else None,
+                "end": self.end.isoformat() if self.end else None,
+                "duration_s": self.duration_s}
+
+
+def recording_info(art: Artifact) -> dict[str, Any] | None:
+    """meta.recording документа-записи ({start, end, duration_s}) или None, если это не запись."""
+    if art.kind != "folder":
+        return None
+    return (art.meta_json or {}).get("recording")
+
+
+def is_recording(art: Artifact) -> bool:
+    return recording_info(art) is not None
+
+
+@dataclass
 class SyncStats:
     events: Counter = field(default_factory=Counter)
     statuses: Counter = field(default_factory=Counter)
@@ -100,12 +125,17 @@ class ArtifactSync:
         files: list[tuple[RemoteFile, Download]],
         origin: Origin,
         parent: Artifact | None = None,
+        recording: Recording | None = None,
     ) -> Artifact:
         """Папка с файлами за один вызов: запись пары, модуль курса, папка Диска.
 
         Файлы, которых больше нет в списке, помечаются удалёнными. Список должен быть полным.
+        recording — папка является записью пары: так её узнают сайт и расписание, из какого бы
+        источника она ни пришла.
         """
         art = self.folder(folder, origin, parent)
+        if recording is not None:
+            self._meta(art, recording=recording.as_meta())
         for rf, download in files:
             await self.file(rf, origin, download, parent=art)
         self.missing(art, {rf.external_key for rf, _ in files})
@@ -191,6 +221,26 @@ class ArtifactSync:
         if had_content:
             self._event(art, "updated")
         await self._unpack(art, blob, origin)
+        return art
+
+    async def fill(self, art: Artifact, download: Download, origin: Origin, size: int | None = None) -> Artifact:
+        """Содержимое для уже известного документа без постоянного ключа места: вложение сообщения,
+        которое пришло без файла и догружается позже (из папки экспорта, через API)."""
+        if size is not None and size > self.max_bytes:
+            art.status = "too_large"
+            self.stats.statuses["too_large"] += 1
+            return art
+        try:
+            blob = await self._download(download, art.mime or mimetypes.guess_type(art.title or "")[0])
+        except Exception as exc:
+            log.warning("Не удалось получить %s: %s", art.title, exc)
+            art.status = "failed"
+            self._meta(art, error=f"{type(exc).__name__}: {exc}")
+            self.stats.statuses["failed"] += 1
+            return art
+        if art.blob_id != blob.id:
+            self._new_version(art, blob, art.modified_at)
+            await self._unpack(art, blob, origin)
         return art
 
     # --- внутреннее ---
@@ -332,7 +382,7 @@ class ArtifactSync:
                     meta={"archive_depth": depth + 1},
                 )
                 seen.add(rf.external_key)
-                await self.file(rf, origin, _local_copy(f.path), parent=art)
+                await self.file(rf, origin, local_copy(f.path), parent=art)
             self.missing(art, seen)
         finally:
             shutil.rmtree(dest, ignore_errors=True)
@@ -363,7 +413,7 @@ def _eq_or_null(column, value):
     return column.is_(None) if value is None else column == value
 
 
-def _local_copy(path: Path) -> Download:
+def local_copy(path: Path) -> Download:
     async def copy(target: Path) -> None:
         shutil.copyfile(path, target)
 

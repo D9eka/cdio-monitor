@@ -15,10 +15,10 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from monitor.models import Artifact, ArtifactVersion, Course, Item, Link, Source, User
-from monitor.schedule import LOCAL_TZ, effective
+from monitor.artifacts import recording_info
+from monitor.models import Artifact, ArtifactVersion, Course, Item, Source
+from monitor.schedule import LOCAL_TZ
 
-RECORDING_PREFIXES = ("bbb:", "tolk:")
 CHANGE_WORDS = re.compile(
     r"онлайн|офлайн|оффлайн|очно|дистанц|гибрид|перен[её]с|переносит|отмен|не будет|аудитори|замен|bbb|ktalk|толк|ссылк\w* на пару",
     re.I,
@@ -100,16 +100,18 @@ def _day(dt: datetime) -> str:
     return dt.astimezone(LOCAL_TZ).date().isoformat()
 
 
-def _course_ref(c: Course | None) -> dict | None:
+def course_ref(c: Course | None) -> dict | None:
     return {"id": c.id, "name": c.name, "short": c.short_name or c.name} if c else None
 
 
 def _card(kind: str, at: datetime, course: Course | None, title: str, **extra: Any) -> dict:
-    return {"kind": kind, "at": at, "day": _day(at), "course": _course_ref(course), "title": title,
+    return {"kind": kind, "at": at, "day": _day(at), "course": course_ref(course), "title": title,
             "teacher": course.teacher if course else None, **extra}
 
 
 def build_cards(session: Session, start: datetime, end: datetime, course_id: int | None = None) -> list[dict]:
+    """Карточки за период. Без course_id — только по активным курсам (и без курса): архив и игнор
+    в новости не попадают, но на странице самого курса видно всё."""
     courses = list(session.scalars(select(Course)))
     by_id = {c.id: c for c in courses}
     index = CourseIndex(courses)
@@ -120,15 +122,15 @@ def build_cards(session: Session, start: datetime, end: datetime, course_id: int
 
     # Записи пар и файлы
     artifacts = list(session.scalars(select(Artifact)))
-    recordings = {a.id: a for a in artifacts if a.kind == "folder" and (a.external_key or "").startswith(RECORDING_PREFIXES)}
+    recordings = {a.id: a for a in artifacts if recording_info(a) is not None}
     folders = {a.id: a for a in artifacts if a.kind == "folder"}
     versions = dict(session.execute(select(ArtifactVersion.artifact_id, func.count()).group_by(ArtifactVersion.artifact_id)).all())
     for rec in recordings.values():
-        meta = rec.meta_json or {}
-        at = _iso_dt(meta.get("start")) or _aware(rec.modified_at)
+        info = recording_info(rec)
+        at = _iso_dt(info.get("start")) or _aware(rec.modified_at)
         if within(at) and rec.removed_at is None:
             cards.append(_card("recording", at, by_id.get(rec.course_id), rec.title or "Запись пары",
-                               target={"type": "recording", "id": rec.id}, duration_s=meta.get("duration_s")))
+                               target={"type": "recording", "id": rec.id}, duration_s=info.get("duration_s")))
 
     groups: dict[tuple, list[Artifact]] = defaultdict(list)
     for a in artifacts:
@@ -176,7 +178,7 @@ def build_cards(session: Session, start: datetime, end: datetime, course_id: int
             teacher_course = index.teacher_course(item.author)
             if alert:
                 cards.append(_card("alert", at, by_id.get(alert[0]), _short(item.text, 200),
-                                   courses=[_course_ref(by_id[c]) for c in alert], author=item.author,
+                                   courses=[course_ref(by_id[c]) for c in alert], author=item.author,
                                    links=_links(item), target={"type": "url", "url": item.url}))
             elif teacher_course is not None:
                 cards.append(_card("teacher_message", at, by_id.get(teacher_course), _short(item.text, 300),
@@ -185,6 +187,9 @@ def build_cards(session: Session, start: datetime, end: datetime, course_id: int
     if course_id is not None:
         cards = [c for c in cards if (c["course"] and c["course"]["id"] == course_id)
                  or any(x["id"] == course_id for x in c.get("courses", []))]
+    else:
+        active = {c.id for c in courses if c.current_status == "active"}
+        cards = [c for c in cards if c["course"] is None or c["course"]["id"] in active]
     cards.sort(key=lambda c: c["at"], reverse=True)
     return cards
 
@@ -253,72 +258,3 @@ def daily_digest(session: Session, before: date, days: int = 7, course_id: int |
         result.append({"day": day, "count": len(by_day[day]), "groups": groups})
     more = len(by_day) > days
     return {"days": result, "next_before": result[-1]["day"] if result and more else None}
-
-
-# --- прямо сейчас ---
-
-
-def now_block(session: Session, user: User, now: datetime) -> dict:
-    """Текущая пара, иначе ближайшая сегодня (до 3 часов), иначе следующий учебный день."""
-    local = now.astimezone(LOCAL_TZ)
-    day_start = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
-    rows = [r for r in effective(session, user, day_start, day_start + timedelta(days=14))
-            if r["status"] not in ("cancelled", "removed")]
-    for r in rows:
-        r["starts_at"], r["ends_at"] = _aware(r["starts_at"]), _aware(r["ends_at"])
-
-    current = next((r for r in rows if r["starts_at"] <= now < (r["ends_at"] or r["starts_at"])), None)
-    upcoming = next((r for r in rows if now < r["starts_at"] and _day(r["starts_at"]) == _day(now)
-                     and r["starts_at"] - now <= timedelta(hours=3)), None)
-    pair = current or upcoming
-    result: dict[str, Any] = {"state": "current" if current else "soon" if upcoming else "none", "pair": None, "next_day": None}
-    if pair is not None:
-        result["pair"] = _pair_context(session, pair, now)
-        return result
-
-    future = [r for r in rows if r["starts_at"] > now and _day(r["starts_at"]) != _day(now)]
-    if future:
-        first_day = _day(future[0]["starts_at"])
-        result["next_day"] = {"day": first_day, "pairs": [_pair_brief(session, r) for r in future if _day(r["starts_at"]) == first_day]}
-    return result
-
-
-def _pair_brief(session: Session, r: dict) -> dict:
-    course = session.get(Course, r["course_id"]) if r["course_id"] else None
-    return {"id": r["id"], "title": r["title"], "starts_at": r["starts_at"], "ends_at": r["ends_at"],
-            "location": r["location"], "teacher": r["teacher"], "course": _course_ref(course), "status": r["status"]}
-
-
-def _pair_context(session: Session, r: dict, now: datetime) -> dict:
-    brief = _pair_brief(session, r)
-    cid = r["course_id"]
-    alerts = [c for c in build_cards(session, now - timedelta(hours=36), now + timedelta(minutes=1), cid)
-              if c["kind"] == "alert"] if cid else []
-    join = None
-    for alert in alerts:
-        join = next((link["url"] for link in alert.get("links", []) if link["kind"] in ("bbb", "tolk")), None)
-        if join:
-            break
-    if join is None and cid:
-        join = _room_link(session, cid)
-    online = any(w in (r["location"] or "").lower() for w in ("bigbluebutton", "онлайн", "толк", "дистанц")) or bool(alerts)
-    last_recording = None
-    if cid:
-        recs = [a for a in session.scalars(select(Artifact).where(Artifact.course_id == cid, Artifact.kind == "folder"))
-                if (a.external_key or "").startswith(RECORDING_PREFIXES)]
-        recs.sort(key=lambda a: (a.meta_json or {}).get("start") or "", reverse=True)
-        last_recording = {"id": recs[0].id, "start": (recs[0].meta_json or {}).get("start")} if recs else None
-    return {**brief, "minutes_left": int(((r["ends_at"] or r["starts_at"]) - now).total_seconds() // 60),
-            "minutes_to_start": int((r["starts_at"] - now).total_seconds() // 60),
-            "alerts": [{"title": a["title"], "at": a["at"]} for a in alerts],
-            "join_url": join if online or join else None, "online": online, "last_recording": last_recording}
-
-
-def _room_link(session: Session, course_id: int) -> str | None:
-    """Самая свежая ссылка на комнату BBB или Толка из сообщений курса (резолверы помечают их skipped)."""
-    row = session.execute(
-        select(Link.url).join(Item, Item.id == Link.item_id)
-        .where(Item.course_id == course_id, Link.kind.in_(("bbb", "tolk")), Link.status == "skipped")
-        .order_by(Item.created_at.desc()).limit(1)
-    ).first()
-    return row[0] if row else None

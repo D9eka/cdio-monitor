@@ -113,6 +113,12 @@ def _existing_ids(session: Session, source_id: int, external_ids: list[str]) -> 
     return found
 
 
+def latest_item(session: Session, source_id: int, thread_id: str) -> Item | None:
+    """Последняя версия элемента источника (задания, страницы): записи неизменяемы, правка — новая запись."""
+    return session.scalar(select(Item).where(Item.source_id == source_id, Item.thread_id == thread_id)
+                          .order_by(Item.created_at.desc(), Item.id.desc()).limit(1))
+
+
 def course_resolver(session: Session, source_id: int) -> Callable[[str | None], int | None]:
     """Функция «тема → курс» по course_sources источника.
 

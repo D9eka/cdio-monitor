@@ -10,12 +10,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from monitor.artifacts import ArtifactSync, Origin, SyncStats, local_copy
+from monitor.config import Settings
 from monitor.connectors.base import RawAttachment, RawItem
 from monitor.connectors.telegram import next_cursor
 from monitor.ingest import IngestStats, store_batch
-from monitor.models import Source
+from monitor.models import Artifact, ArtifactSource, Source
 from monitor.sources_config import SourcesFile, apply_sources
 
 _NOT_INCLUDED = "(File not included"
@@ -40,6 +43,7 @@ class ExportedChat:
     items: list[RawItem]
     message_ids: list[int]  # все id, включая служебные: для курсора
     topics: dict[int, str] = field(default_factory=dict)  # темы форума: id → название
+    root: Path | None = None  # папка экспорта: в ней лежат выгруженные файлы
 
 
 def load_export(path: Path) -> ExportedChat:
@@ -70,6 +74,7 @@ def load_export(path: Path) -> ExportedChat:
         items=items,
         message_ids=[int(m["id"]) for m in messages],
         topics=topics,
+        root=path.parent,
     )
 
 
@@ -144,6 +149,34 @@ def import_export(
     source = matches[0]
     # Курсор — максимум из уже известного и экспорта: живой `sync telegram` продолжит отсюда
     return source, store_batch(session, source, chat.items, next_cursor(source.cursor, chat.message_ids))
+
+
+async def load_export_files(session: Session, settings: Settings, source: Source, root: Path) -> SyncStats:
+    """Вложения, выгруженные вместе с экспортом, кладутся в хранилище файлов.
+
+    Ищутся вложения источника, которые ещё не скачаны и у которых есть путь в папке экспорта.
+    Путь берётся из файла экспорта, поэтому выход за пределы папки не допускается.
+    """
+    stats = SyncStats()
+    sync = ArtifactSync(session, settings, stats)
+    root = root.resolve()
+    rows = session.execute(
+        select(Artifact, ArtifactSource.item_id).join(ArtifactSource, ArtifactSource.artifact_id == Artifact.id)
+        .where(ArtifactSource.source_id == source.id, Artifact.status.in_(("pending", "failed")), Artifact.blob_id.is_(None))
+    ).all()
+    for art, item_id in rows:
+        rel = (art.meta_json or {}).get("export_path")
+        if not rel:
+            continue
+        path = (root / rel).resolve()
+        if not path.is_relative_to(root) or not path.is_file():
+            continue
+        if not art.title:
+            art.title = path.name  # у фото в экспорте нет имени файла
+        origin = Origin(source_id=source.id, item_id=item_id, course_id=art.course_id)
+        await sync.fill(art, local_copy(path), origin, size=path.stat().st_size)
+    session.flush()
+    return stats
 
 
 def export_message_to_raw(

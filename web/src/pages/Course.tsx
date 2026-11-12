@@ -1,32 +1,36 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, type Item } from "../api";
-import { FileRow, ItemCard, Loading, PairRow, useLoad } from "../components";
-import { day, duration } from "../format";
+import { api, eventTime, type CalendarEvent, type CourseDetail, type CourseStatus, type Item } from "../api";
+import { DeadlineCard, FileRow, ItemCard, Loading, PairCard, useLoad } from "../components";
+import { day, dayKey, dayLabel, duration } from "../format";
 
 type Tab = "feed" | "materials" | "recordings" | "schedule";
+
+const STATUS_LABEL: Record<CourseStatus, string> = { active: "Активный", archive: "В архиве", ignore: "Игнор" };
 
 export default function CoursePage() {
   const id = Number(useParams().id);
   const [tab, setTab] = useState<Tab>("feed");
   const { data, error, reload } = useLoad(() => api.course(id), [id]);
   if (!data) return <Loading error={error} />;
+  const ahead = data.pairs.filter((p) => p.state !== "past").length + data.deadlines.filter((d) => !d.passed).length;
 
   return (
     <>
       <h2>
         {data.name}
         {data.short && data.short !== data.name && <span className="muted"> ({data.short})</span>}{" "}
-        {data.status !== "active" && <span className="badge">{data.status}</span>}
+        {data.status !== "active" && <span className="badge">{STATUS_LABEL[data.status]}</span>}
       </h2>
       {data.teacher && <p className="muted">{data.teacher}</p>}
+      <StatusSwitch course={data} onChange={reload} />
       <div className="tabs">
         {(
           [
             ["feed", "Лента"],
             ["materials", "Материалы"],
             ["recordings", `Записи пар (${data.recordings.length})`],
-            ["schedule", `Расписание (${data.pairs.length})`],
+            ["schedule", `Расписание (${ahead})`],
           ] as [Tab, string][]
         ).map(([key, label]) => (
           <button key={key} className={tab === key ? "active" : ""} onClick={() => setTab(key)}>
@@ -50,18 +54,64 @@ export default function CoursePage() {
           ))}
         </div>
       )}
-      {tab === "schedule" && (
-        <div>
-          {data.pairs.length === 0 && <p className="muted">Пар в ближайшие 4 недели нет.</p>}
-          {data.pairs.map((p) => (
-            <div key={p.id}>
-              <div className="muted small">{day(p.starts_at)}</div>
-              <PairRow pair={p} editable onChange={reload} />
-            </div>
-          ))}
-        </div>
-      )}
+      {tab === "schedule" && <CourseSchedule course={data} onChange={reload} />}
     </>
+  );
+}
+
+// Активный / архив / игнор; «как в sources.yaml» снимает ручной выбор
+function StatusSwitch({ course, onChange }: { course: CourseDetail; onChange: () => void }) {
+  const set = async (status: CourseStatus | null) => {
+    await api.setCourseStatus(course.id, status);
+    onChange();
+  };
+  return (
+    <div className="status-switch">
+      {(Object.keys(STATUS_LABEL) as CourseStatus[]).map((s) => (
+        <button key={s} className={course.status === s ? "active" : ""} onClick={() => set(s === course.status_config ? null : s)}>
+          {STATUS_LABEL[s]}
+        </button>
+      ))}
+      <span className="muted small">
+        {course.status === "active" ? "курс виден на главной и в сводках" : "курс скрыт с главной и из сводок"}
+      </span>
+    </div>
+  );
+}
+
+// Пары и сроки курса по дням: сначала то, что впереди, потом прошедшие (свежие сверху)
+function CourseSchedule({ course, onChange }: { course: CourseDetail; onChange: () => void }) {
+  const events: CalendarEvent[] = [...course.pairs, ...course.deadlines];
+  const isAhead = (e: CalendarEvent) => (e.kind === "pair" ? e.state !== "past" : !e.passed);
+  const ahead = events.filter(isAhead).sort((a, b) => eventTime(a).localeCompare(eventTime(b)));
+  const past = events.filter((e) => !isAhead(e)).sort((a, b) => eventTime(b).localeCompare(eventTime(a)));
+  const render = (list: CalendarEvent[]) => {
+    const out: React.ReactNode[] = [];
+    let last = "";
+    for (const e of list) {
+      const key = dayKey(eventTime(e));
+      if (key !== last) out.push(<h3 key={`h${key}`}>{dayLabel(eventTime(e))}</h3>);
+      last = key;
+      out.push(
+        e.kind === "pair" ? (
+          <PairCard key={`p${e.id}`} pair={e} editable onChange={onChange} />
+        ) : (
+          <DeadlineCard key={`d${e.id}`} deadline={e} />
+        ),
+      );
+    }
+    return out;
+  };
+  return (
+    <div>
+      {ahead.length === 0 ? <p className="muted">Впереди на 4 недели ни пар, ни сроков.</p> : render(ahead)}
+      {past.length > 0 && (
+        <>
+          <h2>Прошедшие</h2>
+          {render(past)}
+        </>
+      )}
+    </div>
   );
 }
 

@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import { Link } from "react-router-dom";
-import { api, type NowPair } from "../api";
+import { api, type Deadline, type NowPair, type Today } from "../api";
 import { DayDigest, UpdateCard, courseFull } from "../cards";
-import { CourseTag, Loading, useLoad } from "../components";
+import { CourseTag, DeadlineCard, EventsByDay, Loading, useLoad } from "../components";
 import { dateTime, day, time } from "../format";
 
 export default function TodayPage() {
@@ -16,22 +16,23 @@ export default function TodayPage() {
 
   return (
     <>
+      {data.needs_login.map((s) => (
+        <div key={s.type} className="banner-warn">
+          {s.name}: вход истёк, новое оттуда не приходит. Выполните <code>{s.command}</code>
+        </div>
+      ))}
+
       <section>
-        <h2>Прямо сейчас</h2>
-        {data.now.pair ? (
-          <NowCard pair={data.now.pair} state={data.now.state} />
-        ) : data.now.next_day ? (
-          <div className="card">
-            <div className="muted small">Сегодня пар больше нет. {day(data.now.next_day.pairs[0].starts_at)}:</div>
-            {data.now.next_day.pairs.map((p) => (
-              <div key={p.id}>
-                <strong>{time(p.starts_at)}</strong> {p.title} <CourseTag course={p.course} />
-                <span className="muted"> · {p.location ?? "место не указано"}</span>
-              </div>
-            ))}
-          </div>
+        <h2>Сегодня</h2>
+        <NowBlock now={data.now} />
+      </section>
+
+      <section>
+        <h2>Ближайшие события</h2>
+        {data.upcoming.length === 0 ? (
+          <p className="muted">На неделю вперёд ни пар, ни сроков.</p>
         ) : (
-          <p className="muted">Пар в расписании нет.</p>
+          <EventsByDay events={data.upcoming} />
         )}
       </section>
 
@@ -63,13 +64,55 @@ export default function TodayPage() {
   );
 }
 
+// Только про сегодняшний день: что идёт, что дальше, или что пары кончились, или выходной
+function NowBlock({ now }: { now: Today["now"] }) {
+  if (now.state === "free") return <RestDay />;
+  return (
+    <>
+      {now.pair && <NowCard pair={now.pair} state={now.state} />}
+      {now.state === "done" && (
+        <div className="day-over">
+          <span className="day-over-icon">🌙</span>
+          <div>
+            <strong>Сегодня пар больше нет</strong>
+            <div className="muted small">Было пар: {now.pairs_today}. Записи и сводки — в расписании и на страницах курсов.</div>
+          </div>
+        </div>
+      )}
+      {now.state === "deadlines" && <div className="muted">Пар сегодня нет, но есть сроки:</div>}
+      <TodayDeadlines deadlines={now.deadlines} />
+    </>
+  );
+}
+
+function TodayDeadlines({ deadlines }: { deadlines: Deadline[] }) {
+  if (deadlines.length === 0) return null;
+  return (
+    <div className="today-deadlines">
+      {deadlines.map((d) => (
+        <DeadlineCard key={d.id} deadline={d} />
+      ))}
+    </div>
+  );
+}
+
+function RestDay() {
+  return (
+    <div className="rest-day">
+      <div className="rest-day-emoji">🌿</div>
+      <div>
+        <div className="rest-day-title">День отдыха</div>
+        <div className="rest-day-text">Сегодня ни пар, ни сроков. Можно выдохнуть.</div>
+      </div>
+    </div>
+  );
+}
+
 function NowCard({ pair, state }: { pair: NowPair; state: string }) {
   return (
     <div className={`now now-${state}`}>
       <div className="now-when">
-        {state === "current"
-          ? `Идёт, осталось ${pair.minutes_left} мин`
-          : `Через ${pair.minutes_to_start} мин, в ${time(pair.starts_at)}`}
+        {state === "current" ? `Идёт, осталось ${pair.minutes_left} мин` : `Через ${pair.minutes_to_start} мин, в ${time(pair.starts_at)}`}
       </div>
       <div className="now-title">
         {pair.title} <CourseTag course={pair.course} />
@@ -78,11 +121,7 @@ function NowCard({ pair, state }: { pair: NowPair; state: string }) {
         {time(pair.starts_at)}–{pair.ends_at && time(pair.ends_at)} · {pair.location ?? "место не указано"}
         {pair.teacher && ` · ${pair.teacher}`}
       </div>
-      {pair.alerts?.map((a, i) => (
-        <div key={i} className="now-alert">
-          🔔 {a.title}
-        </div>
-      ))}
+      {pair.alert && <div className="now-alert">🔔 {pair.alert}</div>}
       <div className="now-actions">
         {pair.join_url && (
           <a className="button-link primary" href={pair.join_url} target="_blank" rel="noreferrer">
@@ -90,11 +129,6 @@ function NowCard({ pair, state }: { pair: NowPair; state: string }) {
           </a>
         )}
         {pair.course && <Link to={`/courses/${pair.course.id}`}>Курс</Link>}
-        {pair.last_recording && (
-          <Link to={`/recordings/${pair.last_recording.id}`}>
-            Прошлая запись{pair.last_recording.start && `, ${day(pair.last_recording.start)}`}
-          </Link>
-        )}
       </div>
     </div>
   );

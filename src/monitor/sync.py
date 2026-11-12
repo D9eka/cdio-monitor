@@ -1,6 +1,7 @@
 """Синхронизация источников одного типа: health → fetch_new → save_items → курсор, всё в одной транзакции.
 
-Если у коннектора есть sync_files, после записей забираются и файлы (отдельной транзакцией).
+Если у коннектора есть deadlines и sync_files, после записей забираются сроки и файлы
+(каждое отдельной транзакцией).
 """
 
 import logging
@@ -12,6 +13,7 @@ from monitor.artifacts import ArtifactSync, SyncStats
 from monitor.config import Settings
 from monitor.connectors import ConnectorFactory, ConnectorSession
 from monitor.connectors.base import Status
+from monitor.deadlines import DeadlineStats, upsert_deadlines
 from monitor.ingest import IngestStats, store_batch
 from monitor.models import Source
 from monitor.sources_config import SourcesFile, apply_sources
@@ -25,6 +27,7 @@ class SourceReport:
     status: str
     stats: IngestStats = field(default_factory=IngestStats)
     files: SyncStats | None = None
+    deadlines: DeadlineStats | None = None
     error: str | None = None
 
 
@@ -74,6 +77,16 @@ async def _sync_one(session: Session, settings: Settings, source: Source, cs: Co
         source.last_status = Status.ERROR
         session.commit()
         return report
+
+    deadlines = getattr(connector, "deadlines", None)
+    if deadlines is not None:
+        try:
+            report.deadlines = upsert_deadlines(session, source, await deadlines())
+            session.commit()
+        except Exception as exc:
+            session.rollback()
+            log.exception("Ошибка сроков источника %s", source.name)
+            report.error = f"сроки: {type(exc).__name__}: {exc}"
 
     sync_files = getattr(connector, "sync_files", None)
     if sync_files is not None:

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import typer
@@ -89,6 +90,9 @@ def sync(source_type: str = typer.Argument(..., metavar="TYPE", help="Тип и�
         line = f"{r.name}: {r.status}"
         if r.status == "ok":
             line += f", новых записей {r.stats.items}, ссылок {r.stats.links}, вложений {r.stats.attachments}"
+            if r.deadlines is not None and (r.deadlines.added or r.deadlines.moved or r.deadlines.removed):
+                d = r.deadlines
+                line += f"; сроки: новых {d.added}, перенесено {d.moved}, исчезло {d.removed}"
             if r.files is not None:
                 changes = sum(r.files.events.values())
                 line += f"; файлы: изменений {changes}, скачано {r.files.downloaded_files}"
@@ -109,7 +113,7 @@ def import_telegram_export(
     source: str | None = typer.Option(None, help="Имя источника в sources.yaml, если не находится по id чата"),
 ) -> None:
     """Загрузить экспорт чата из Telegram Desktop (формат JSON) в его источник."""
-    from monitor.connectors.telegram_export import api_chat_id, import_export, load_export
+    from monitor.connectors.telegram_export import api_chat_id, import_export, load_export, load_export_files
     from monitor.db import make_session_factory, upgrade_db
     from monitor.sources_config import load_sources
 
@@ -132,10 +136,15 @@ def import_telegram_export(
                 f"    chat_id: {api_chat_id(chat.id, chat.type)}\n"
                 f"    courses: []\n"
             )
+        files = asyncio.run(load_export_files(session, settings, src, chat.root))
+        session.commit()
     typer.echo(
         f"{src.name}: в экспорте {len(chat.items)} сообщений; новых {stats.items}, "
         f"ссылок {stats.links}, вложений {stats.attachments}"
     )
+    if files.statuses:
+        names = {"stored": "сохранено", "too_large": "слишком большие", "failed": "ошибка"}
+        typer.echo("Файлы из папки экспорта: " + ", ".join(f"{names.get(k, k)} {v}" for k, v in files.statuses.items()))
 
     src_cfg = next(s for s in cfg.sources if s.type == "telegram" and s.name == src.name)
     if chat.topics and not src_cfg.topics:
@@ -153,6 +162,7 @@ def import_telegram_export(
 def resolve(
     kind: str = typer.Argument(..., metavar="KIND", help="Тип ссылок, например yadisk"),
     recheck: bool = typer.Option(False, "--recheck", help="Перепроверить уже раскрытые ссылки на обновления"),
+    days: int = typer.Option(0, "--days", help="Только ссылки из сообщений за столько дней; 0 — все"),
 ) -> None:
     """Раскрыть ссылки из сообщений: скачать файлы, распаковать архивы, найти обновления."""
     from monitor.db import make_session_factory, upgrade_db
@@ -162,7 +172,8 @@ def resolve(
     settings = get_settings()
     upgrade_db(settings.database_url)
     try:
-        report = asyncio.run(resolve_links(kind, make_session_factory(), settings, recheck=recheck))
+        since = datetime.now(UTC) - timedelta(days=days) if days > 0 else None
+        report = asyncio.run(resolve_links(kind, make_session_factory(), settings, recheck=recheck, since=since))
     except KeyError as exc:
         _fail(str(exc.args[0]))
 
@@ -389,26 +400,14 @@ def _schedule_session():
 @schedule_app.command("sync")
 def schedule_sync(weeks: int = typer.Option(4, help="Сколько недель вперёд забирать")) -> None:
     """Забрать расписание из ЛК. Ручные правки не затираются."""
-    from monitor.connectors.lk_schedule import sync_schedule
-    from monitor.lk.client import COOKIES_KIND, LK_URL, LkClient, SessionExpired, make_http
-    from monitor.secrets import get_secret
+    from monitor.connectors.lk_schedule import sync_from_lk
+    from monitor.lk.client import SessionExpired
 
     settings, session, user = _schedule_session()
     with session:
         try:
-            cookies = get_secret(session, settings, user.id, COOKIES_KIND, LK_URL)
-        except SecretsError as exc:
-            _fail(str(exc))
-        if cookies is None:
-            _fail("Нет входа в ЛК. Выполните: monitor lk login")
-
-        async def run():
-            async with make_http(cookies) as http:
-                return await sync_schedule(session, settings, LkClient(http), user, weeks)
-
-        try:
-            stats = asyncio.run(run())
-        except SessionExpired as exc:
+            stats = asyncio.run(sync_from_lk(session, settings, user, weeks))
+        except (SecretsError, RuntimeError, SessionExpired) as exc:
             _fail(str(exc))
         session.commit()
     typer.echo(f"Расписание: новых пар {stats.added}, изменено {stats.updated}, исчезло из ЛК {stats.removed}")

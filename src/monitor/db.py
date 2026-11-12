@@ -38,9 +38,12 @@ def make_engine(url: str | None = None, foreign_keys: bool = True) -> Engine:
 
 
 def _sqlite_pragmas(dbapi_conn, _record) -> None:
-    # SQLite по умолчанию не проверяет внешние ключи
+    # SQLite по умолчанию не проверяет внешние ключи.
+    # WAL: сайт читает, пока автообновление пишет; busy_timeout — подождать чужую запись, а не упасть
     cur = dbapi_conn.cursor()
     cur.execute("PRAGMA foreign_keys=ON")
+    cur.execute("PRAGMA journal_mode=WAL")
+    cur.execute("PRAGMA busy_timeout=10000")
     cur.close()
 
 

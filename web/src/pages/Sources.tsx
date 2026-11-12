@@ -1,6 +1,7 @@
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Loading, useLoad } from "../components";
-import { dateTime } from "../format";
+import { dateTime, relative } from "../format";
 
 const STATUS: Record<string, string> = {
   ok: "работает",
@@ -23,6 +24,9 @@ export default function SourcesPage() {
   if (!data) return <Loading error={error} />;
   return (
     <>
+      <h2>Автообновление</h2>
+      <AutoSyncBlock />
+
       <h2>Источники</h2>
       <table>
         <thead>
@@ -68,6 +72,63 @@ export default function SourcesPage() {
               <td>{f.origin}</td>
               <td>{STATUS[f.status] ?? f.status}</td>
               <td>{f.count}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+// Автообновление: что и когда забиралось, «Обновить сейчас»
+function AutoSyncBlock() {
+  const { data, error, reload } = useLoad(api.syncStatus, []);
+  const [asked, setAsked] = useState(false);
+  const running = data?.jobs.some((j) => j.running) ?? false;
+  // Пока идёт обновление, состояние подтягивается само
+  useEffect(() => {
+    if (!running && !asked) return;
+    const timer = setInterval(reload, 3000);
+    return () => clearInterval(timer);
+  }, [running, asked, reload]);
+  if (!data) return <Loading error={error} />;
+  if (!data.enabled)
+    return <p className="muted">Автообновление выключено (AUTO_SYNC_MINUTES=0 в .env). Источники обновляются командами monitor.</p>;
+  return (
+    <>
+      <div className="section-head">
+        <p className="muted small">Пока сайт открыт на этом компьютере, источники обновляются сами.</p>
+        <button
+          disabled={running || asked}
+          onClick={async () => {
+            await api.syncNow();
+            setAsked(true);
+            setTimeout(() => setAsked(false), 6000); // задачи успеют стартовать, дальше видно по running
+            reload();
+          }}
+        >
+          {running || asked ? "Обновляется…" : "Обновить сейчас"}
+        </button>
+      </div>
+      <table>
+        <tbody>
+          {data.jobs.map((j) => (
+            <tr key={j.name}>
+              <td>
+                {j.title}
+                <div className="muted small">раз в {j.every_minutes >= 60 ? `${j.every_minutes / 60} ч` : `${j.every_minutes} мин`}</div>
+              </td>
+              <td className={j.running ? "" : j.ok === false ? "st-error" : j.ok ? "st-ok" : "muted"}>
+                {j.running ? "идёт…" : j.ok === null ? "ещё не запускалось" : j.result}
+              </td>
+              <td className="muted small">
+                {j.last_finished && <>было {dateTime(j.last_finished)}</>}
+                {j.next_run && (
+                  <div>
+                    дальше {relative(j.next_run)}
+                  </div>
+                )}
+              </td>
             </tr>
           ))}
         </tbody>

@@ -12,6 +12,7 @@ export type Item = {
   url: string | null;
   created_at: string;
   links: { url: string; kind: string; status: string }[];
+  files: ArtifactInfo[];
 };
 
 export type ArtifactInfo = {
@@ -38,7 +39,35 @@ export type Pair = {
   course: CourseRef | null;
   edited: boolean;
   alert?: string | null;
+  kind: "pair";
+  state: "past" | "current" | "upcoming";
+  online: boolean;
+  recording: RecordingBrief | null;
+  // Есть в подробностях пары (/api/pairs/{id}), у текущей пары и в расписании курса
+  join_url?: string | null;
+  summary?: Card[];
 };
+
+export type RecordingBrief = { id: number; title: string | null; start: string | null; duration_s: number | null; slides: number };
+
+export type Deadline = {
+  kind: "deadline";
+  id: number;
+  title: string;
+  due_at: string;
+  course: CourseRef | null;
+  url: string | null;
+  status: Pair["status"];
+  manual: boolean;
+  edited: boolean;
+  passed: boolean;
+  moved_from: string | null;
+};
+
+export type CalendarEvent = Pair | Deadline;
+export const eventTime = (e: CalendarEvent) => (e.kind === "pair" ? e.starts_at : e.due_at);
+
+export type Week = { bells: { n: number; start: string; end: string }[]; pairs: Pair[]; deadlines: Deadline[] };
 
 export type Card = {
   kind: "recording" | "assignment" | "assignment_changed" | "announcement" | "files" | "alert" | "teacher_message";
@@ -62,32 +91,26 @@ export type Card = {
 
 export type DigestDay = { day: string; count: number; groups: { course: CourseRef | null; cards: Card[] }[] };
 
-export type NowPair = {
-  id: number;
-  title: string;
-  starts_at: string;
-  ends_at: string | null;
-  location: string | null;
-  teacher: string | null;
-  course: CourseRef | null;
-  status: string;
-  minutes_left?: number;
-  minutes_to_start?: number;
-  alerts?: { title: string; at: string }[];
-  join_url?: string | null;
-  online?: boolean;
-  last_recording?: { id: number; start: string | null } | null;
-};
+export type NowPair = Pair & { minutes_left: number; minutes_to_start: number };
 
 export type Today = {
-  now: { state: "current" | "soon" | "none"; pair: NowPair | null; next_day: { day: string; pairs: NowPair[] } | null };
+  now: {
+    state: "current" | "next" | "done" | "deadlines" | "free";
+    pair: NowPair | null;
+    pairs_today: number;
+    deadlines: Deadline[];
+  };
+  upcoming: CalendarEvent[];
   teachers: Card[];
   day: DigestDay | null;
+  needs_login: { type: string; name: string; command: string | null }[];
 };
+
+export type CourseStatus = "active" | "archive" | "ignore";
 
 export type CourseSummary = CourseRef & {
   teacher: string | null;
-  status: string;
+  status: CourseStatus;
   items: number;
   files: number;
   recordings: number;
@@ -98,8 +121,10 @@ export type RecordingSummary = ArtifactInfo & { start: string | null; duration_s
 
 export type CourseDetail = CourseRef & {
   teacher: string | null;
-  status: string;
+  status: CourseStatus;
+  status_config: CourseStatus;
   pairs: Pair[];
+  deadlines: Deadline[];
   recordings: RecordingSummary[];
 };
 
@@ -115,6 +140,18 @@ export type SourcesStatus = {
   sources: { id: number; type: string; name: string; status: string | null; last_synced_at: string | null; items: number }[];
   links: { kind: string; status: string; count: number }[];
   files: { origin: string; status: string; count: number }[];
+};
+
+export type SyncJob = {
+  name: string;
+  title: string;
+  every_minutes: number;
+  last_started: string | null;
+  last_finished: string | null;
+  ok: boolean | null;
+  result: string | null;
+  running: boolean;
+  next_run: string | null;
 };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -136,12 +173,19 @@ export const api = {
   feed: (id: number, offset: number) => request<{ total: number; items: Item[] }>(`/api/courses/${id}/feed?offset=${offset}`),
   materials: (id: number) => request<MaterialGroup[]>(`/api/courses/${id}/materials`),
   recording: (id: number) => request<Recording>(`/api/recordings/${id}`),
-  schedule: (start: string, days = 7) => request<Pair[]>(`/api/schedule?start=${start}&days=${days}`),
+  schedule: (start: string, days = 7) => request<Week>(`/api/schedule?start=${start}&days=${days}`),
+  pair: (id: number) => request<Pair>(`/api/pairs/${id}`),
+  setCourseStatus: (id: number, status: CourseStatus | null) =>
+    post<{ status: CourseStatus }>(`/api/courses/${id}/status`, { status }),
+  addDeadline: (body: { title: string; due_at: string; course_id?: number; url?: string }) =>
+    post<{ id: number }>("/api/deadlines", body),
   digest: (before?: string, courseId?: number) =>
     request<{ days: DigestDay[]; next_before: string | null }>(
       `/api/digest?days=5${before ? `&before=${before}` : ""}${courseId ? `&course_id=${courseId}` : ""}`,
     ),
   sources: () => request<SourcesStatus>("/api/sources"),
+  syncStatus: () => request<{ enabled: boolean; jobs: SyncJob[] }>("/api/sync"),
+  syncNow: () => post<{ ok: boolean }>("/api/sync"),
   cancel: (id: number, note?: string) => post(`/api/schedule/${id}/cancel`, { note }),
   move: (id: number, body: { starts_at?: string; location?: string; teacher?: string; note?: string }) =>
     post(`/api/schedule/${id}/move`, body),

@@ -14,7 +14,7 @@ from xml.etree import ElementTree
 
 import httpx
 
-from monitor.artifacts import ArtifactSync, Origin, RemoteFile
+from monitor.artifacts import ArtifactSync, Origin, Recording, RemoteFile
 from monitor.http import Forbidden, HttpSource
 from monitor.resolvers.base import NoAccess, NotARecording
 
@@ -103,7 +103,8 @@ async def open_resolver(settings, session, transport=None, retry_delay: float = 
             )
             files = await _videos(src, base, host, rid, meta["end"])
             files += await _slides(src, base, host, rid, meta["end"])
-            await sync.bundle(folder, files, origin)
+            await sync.bundle(folder, files, origin,
+                              recording=Recording(meta["start"], meta["end"], meta["duration_s"]))
 
         yield resolve
 

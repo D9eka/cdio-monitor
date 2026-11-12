@@ -12,7 +12,7 @@ from monitor.config import Settings
 from monitor.connectors.base import RawItem
 from monitor.db import Base, make_engine, make_session_factory
 from monitor.ingest import save_items
-from monitor.models import Artifact, Blob, Event
+from monitor.models import Artifact, ArtifactSource, Blob, Event, Item
 from monitor.schedule import LOCAL_TZ, ensure_source
 from monitor.sources_config import SourcesFile, apply_sources, ensure_owner
 from monitor.storage import BlobStore
@@ -45,7 +45,7 @@ def client(tmp_path):
         s.add(blob)
         s.flush()
         folder = Artifact(external_key="bbb:h:R", kind="folder", title="Пара ПСС", status="stored", course_id=course_id,
-                          meta_json={"start": "2026-11-01T10:00:00+00:00", "duration_s": 5400})
+                          meta_json={"recording": {"start": "2026-11-01T10:00:00+00:00", "end": None, "duration_s": 5400}})
         s.add(folder)
         s.flush()
         s.add_all([
@@ -124,13 +124,13 @@ def test_file_range(client):
 
 def test_schedule_edits_through_api(client):
     c, factory = client
-    [pair] = c.get("/api/schedule").json()
+    [pair] = c.get("/api/schedule").json()["pairs"]
     assert c.post(f"/api/schedule/{pair['id']}/cancel", json={}).json() == {"ok": True}
-    assert c.get("/api/schedule").json()[0]["status"] == "cancelled"
+    assert c.get("/api/schedule").json()["pairs"][0]["status"] == "cancelled"
     c.post(f"/api/schedule/{pair['id']}/undo")
     new_start = (datetime.now(UTC) + timedelta(days=1)).replace(microsecond=0)
     c.post(f"/api/schedule/{pair['id']}/move", json={"starts_at": new_start.isoformat(), "location": "Онлайн"})
-    moved = c.get("/api/schedule?days=3").json()[0]
+    moved = c.get("/api/schedule?days=3").json()["pairs"][0]
     assert moved["location"] == "Онлайн" and moved["edited"] is True
     with factory() as s:
         event = s.get(Event, pair["id"])
@@ -138,22 +138,60 @@ def test_schedule_edits_through_api(client):
 
     added = c.post("/api/schedule", json={"title": "Консультация", "starts_at": new_start.isoformat(),
                                           "ends_at": (new_start + timedelta(hours=1)).isoformat()}).json()
-    assert any(p["id"] == added["id"] and p["manual"] for p in c.get("/api/schedule?days=3").json())
+    assert any(p["id"] == added["id"] and p["manual"] for p in c.get("/api/schedule?days=3").json()["pairs"])
 
 
 def test_today_and_digest(client):
     c, _ = client
     today = c.get("/api/today").json()
-    assert set(today) == {"now", "teachers", "day"}
-    assert today["now"]["state"] in ("soon", "none")  # пара через 3 часа: на границе «скоро»
+    assert set(today) == {"now", "upcoming", "teachers", "day", "needs_login"}
+    assert today["now"]["pairs_today"] + len(today["upcoming"]) >= 1  # пара через 3 часа: сегодня или завтра
     digest = c.get("/api/digest?days=3").json()
     assert set(digest) == {"days", "next_before"}
 
 
-def test_schedule_week(client):
+def test_schedule_week_with_bells_and_deadlines(client):
     c, _ = client
     start = datetime.now(UTC).astimezone(LOCAL_TZ).date()
+    due = datetime.now(UTC) + timedelta(days=1)
+    added = c.post("/api/deadlines", json={"title": "Эссе", "due_at": due.isoformat()}).json()
     week = c.get(f"/api/schedule?start={start.isoformat()}&days=7").json()
-    assert len(week) == 1 and "alert" in week[0]
+    assert len(week["bells"]) == 7 and week["bells"][1] == {"n": 2, "start": "10:15", "end": "11:45"}
+    assert len(week["pairs"]) == 1 and week["pairs"][0]["state"] == "upcoming" and "alert" in week["pairs"][0]
+    assert [d["id"] for d in week["deadlines"]] == [added["id"]] and week["deadlines"][0]["manual"]
     later = c.get(f"/api/schedule?start={(start + timedelta(days=8)).isoformat()}&days=7").json()
-    assert later == []
+    assert later["pairs"] == [] and later["deadlines"] == []
+
+
+def test_pair_detail(client):
+    c, _ = client
+    [pair] = c.get("/api/schedule").json()["pairs"]
+    detail = c.get(f"/api/pairs/{pair['id']}").json()
+    assert detail["state"] == "upcoming" and "join_url" in detail
+    assert c.get("/api/pairs/999999").status_code == 404
+
+
+def test_course_status_from_site(client):
+    c, _ = client
+    cid = c.get("/api/courses").json()[0]["id"]
+    assert c.post(f"/api/courses/{cid}/status", json={"status": "archive"}).json() == {"status": "archive"}
+    assert c.get("/api/courses").json()[0]["status"] == "archive"
+    assert c.post(f"/api/courses/{cid}/status", json={"status": None}).json() == {"status": "active"}
+
+
+def test_feed_item_has_its_files(client):
+    c, factory = client
+    with factory() as s:
+        item = s.scalar(select(Item))
+        doc = s.scalar(select(Artifact).where(Artifact.title == "ТЗ.pdf"))
+        s.add(ArtifactSource(artifact_id=doc.id, source_id=item.source_id, item_id=item.id))
+        s.commit()
+    cid = c.get("/api/courses").json()[0]["id"]
+    [entry] = c.get(f"/api/courses/{cid}/feed").json()["items"]
+    assert [f["title"] for f in entry["files"]] == ["ТЗ.pdf"]
+
+
+def test_sync_disabled_without_lifespan(client):
+    c, _ = client
+    assert c.get("/api/sync").json() == {"enabled": False, "jobs": []}
+    assert c.post("/api/sync").status_code == 409

@@ -91,8 +91,14 @@ class Course(Base):
     assessment: Mapped[str | None] = mapped_column(String(20))  # экзамен / зачёт
     elearn_id: Mapped[str | None] = mapped_column(String(50))
     status: Mapped[str] = mapped_column(String(20), default="active")  # active / archive / ignore
+    # Статус, выбранный на сайте. Главнее статуса из sources.yaml и не затирается им
+    status_manual: Mapped[str | None] = mapped_column(String(20))
 
     program: Mapped[Program] = relationship(back_populates="courses")
+
+    @property
+    def current_status(self) -> str:
+        return self.status_manual or self.status
 
 
 # --- Источники ---
@@ -319,10 +325,11 @@ class ChecklistItem(Base):
 
 
 class Event(Base):
-    """Событие календаря. Для расписания из ЛК это «как написано в ЛК»: импорт его перезаписывает.
+    """Событие календаря: пара (class) или срок (deadline).
 
-    Правки пользователя («как на самом деле») лежат отдельно в event_overrides и импортом не затираются.
-    Пара, добавленная вручную, — событие без source_id.
+    Событие из источника — «как написано в источнике»: синхронизация его перезаписывает.
+    Правки пользователя («как на самом деле») лежат отдельно в event_overrides и не затираются.
+    Событие, добавленное вручную, — без source_id. Сроки любой источник поставляет через deadlines.py.
     """
 
     __tablename__ = "events"
@@ -331,9 +338,9 @@ class Event(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     source_id: Mapped[int | None] = mapped_column(ForeignKey("sources.id"), index=True)
-    external_id: Mapped[str | None] = mapped_column(String(255))  # id пары в ЛК
+    external_id: Mapped[str | None] = mapped_column(String(255))  # id пары в ЛК, задания в eLearn...
     course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id"), index=True)
-    kind: Mapped[str] = mapped_column(String(20))  # deadline / class / meeting
+    kind: Mapped[str] = mapped_column(String(20))  # class / deadline
     title: Mapped[str] = mapped_column(String(500))
     # В концепте start/end; end — зарезервированное слово SQL
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

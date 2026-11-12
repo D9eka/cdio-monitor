@@ -12,6 +12,7 @@ Moodle позволяет их редактировать (например, п�
 import hashlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -24,9 +25,10 @@ from sqlalchemy.orm import Session
 from monitor.artifacts import ArtifactSync, Origin, RemoteFile
 from monitor.config import Settings
 from monitor.connectors.base import RawItem, Status
+from monitor.deadlines import DeadlineIn
 from monitor.elearn.client import ElearnClient, ElearnError, InvalidToken
 from monitor.elearn.courses import ElearnCourse, ensure_sources, last_activity, match_courses
-from monitor.ingest import course_resolver
+from monitor.ingest import course_resolver, latest_item
 from monitor.models import Source, User
 from monitor.normalize.html import html_to_text
 from monitor.secrets import get_secret
@@ -191,6 +193,21 @@ class ElearnConnector:
         data = await self.client.call(function, courseids=[self.course_id])
         return data.get(key) or []
 
+    # --- сроки ---
+
+    async def deadlines(self) -> list[DeadlineIn]:
+        return [
+            DeadlineIn(
+                external_id=f"assign:{a['id']}",
+                title=a.get("name") or "Задание",
+                due_at=_ts(a["duedate"]),
+                url=f"{self.client.base_url}/mod/assign/view.php?id={a['cmid']}",
+                thread_id=f"mod:{a['cmid']}",
+            )
+            for a in await self.assignments()
+            if a.get("duedate")
+        ]
+
     # --- файлы ---
 
     async def sync_files(self, sync: ArtifactSync, source: Source) -> None:
@@ -210,7 +227,10 @@ class ElearnConnector:
             files = a.get("introattachments") or []
             if files:
                 module = {"id": a["cmid"], "name": a.get("name"), "url": f"{self.client.base_url}/mod/assign/view.php?id={a['cmid']}"}
-                seen_modules.add(await self._module_files(sync, origin, course_art, module, "Задания", files))
+                # Файлы задания — вложения его записи: сайт показывает их рядом с текстом задания
+                item = latest_item(sync.session, source.id, f"mod:{a['cmid']}")
+                own = replace(origin, item_id=item.id) if item else origin
+                seen_modules.add(await self._module_files(sync, own, course_art, module, "Задания", files))
         sync.missing(course_art, seen_modules)
 
     async def _module_files(self, sync, origin, course_art, module, section_name, files) -> str:

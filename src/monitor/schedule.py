@@ -20,6 +20,9 @@ from monitor.sources_config import CourseCfg, guess_course
 # Екатеринбург, без перехода на летнее время
 LOCAL_TZ = timezone(timedelta(hours=5))
 IMPORTED = ("title", "starts_at", "ends_at", "location", "teacher")
+# Звонки УрФУ: сетка расписания на сайте строится по парам, а не по часам
+BELLS = [("08:30", "10:00"), ("10:15", "11:45"), ("12:00", "13:30"), ("14:15", "15:45"),
+         ("16:00", "17:30"), ("17:40", "19:10"), ("19:15", "20:45")]
 SOURCE_TYPE = "lk"
 SOURCE_NAME = "ЛК УрФУ: расписание"
 
@@ -205,13 +208,13 @@ def reevaluate(session: Session, event: Event) -> list[EventOverride]:
     return overrides
 
 
-def effective(session: Session, user: User, start: datetime, end: datetime) -> list[dict[str, Any]]:
-    """Итоговое расписание за период: события ЛК и ручные, поверх них правки."""
+def effective(session: Session, user: User, start: datetime, end: datetime, kind: str = "class") -> list[dict[str, Any]]:
+    """Итоговые события за период (пары или сроки): из источников и ручные, поверх них правки."""
     result = []
-    events = session.scalars(select(Event).where(Event.user_id == user.id, Event.kind == "class").order_by(Event.starts_at))
+    events = session.scalars(select(Event).where(Event.user_id == user.id, Event.kind == kind).order_by(Event.starts_at))
     for event in events:
-        row = {"id": event.id, **{k: getattr(event, k) for k in IMPORTED}, "course_id": event.course_id,
-               "manual": event.source_id is None, "status": "ok", "overrides": []}
+        row = {"id": event.id, "kind": event.kind, **{k: getattr(event, k) for k in IMPORTED}, "course_id": event.course_id,
+               "manual": event.source_id is None, "status": "ok", "overrides": [], "meta": event.meta_json or {}}
         if event.removed_at is not None:
             row["status"] = "removed"
         for o in session.scalars(

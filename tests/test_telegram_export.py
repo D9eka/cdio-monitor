@@ -146,3 +146,32 @@ def test_older_export_does_not_move_cursor_back(session):
     src, stats = import_export(session, CFG, chat)
     assert src.cursor == {"max_id": 500}
     assert stats.items == 0
+
+
+def test_exported_files_go_to_store(session, tmp_path):
+    import shutil
+
+    from monitor.config import Settings
+    from monitor.connectors.telegram_export import load_export_files
+
+    export = tmp_path / "export"
+    shutil.copytree(EXPORT_DIR, export)
+    voice_file = export / "voice_messages" / "audio_1@22-10-2026_13-00-00.ogg"
+    voice_file.parent.mkdir()
+    voice_file.write_bytes(b"OggS voice")
+    settings = Settings(_env_file=None, data_dir=tmp_path / "data")
+
+    chat = load_export(export)
+    assert chat.root == export
+    src, _ = import_export(session, CFG, chat)
+    stats = asyncio.run(load_export_files(session, settings, src, chat.root))
+    assert stats.statuses["stored"] == 1
+    by_kind = {a.kind: a for a in session.scalars(select(Artifact))}
+    assert by_kind["voice"].status == "stored" and by_kind["voice"].title == voice_file.name
+    assert by_kind["document"].status == "pending"  # файла в экспорте нет
+
+    # Повтор ничего не делает; путь из экспорта за пределы папки не читается
+    assert asyncio.run(load_export_files(session, settings, src, chat.root)).statuses == {}
+    by_kind["document"].meta_json = {**by_kind["document"].meta_json, "export_path": "../outside.pdf"}
+    (tmp_path / "outside.pdf").write_bytes(b"secret")
+    assert asyncio.run(load_export_files(session, settings, src, chat.root)).statuses == {}

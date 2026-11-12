@@ -51,3 +51,30 @@ export const isoToLocalInput = (iso: string) => {
   const d = new Date(new Date(iso).getTime() + 5 * 3600 * 1000);
   return d.toISOString().slice(0, 16);
 };
+
+// «через 40 мин», «через 3 ч», «через 2 дня» и в прошлое: «2 дня назад»
+export const relative = (iso: string, now = Date.now()) => {
+  const minutes = Math.round((new Date(iso).getTime() - now) / 60000);
+  const abs = Math.abs(minutes);
+  const plural = (n: number, one: string, few: string, many: string) =>
+    n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many;
+  let text: string;
+  if (abs < 60) text = `${abs} мин`;
+  else if (abs < 36 * 60) text = `${Math.round(abs / 60)} ч`;
+  else {
+    const d = Math.round(abs / 1440);
+    text = `${d} ${plural(d, "день", "дня", "дней")}`;
+  }
+  return minutes >= 0 ? `через ${text}` : `${text} назад`;
+};
+
+// «Сегодня», «Завтра» или «пт, 13 ноября»
+export const dayLabel = (iso: string) => {
+  const key = dayKey(iso);
+  const today = dayKey(new Date().toISOString());
+  const tomorrow = dayKey(new Date(Date.now() + 86400000).toISOString());
+  if (key === today) return "Сегодня";
+  if (key === tomorrow) return "Завтра";
+  const d = day(iso);
+  return d.charAt(0).toUpperCase() + d.slice(1);
+};

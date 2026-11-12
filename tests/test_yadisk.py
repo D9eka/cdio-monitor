@@ -293,3 +293,12 @@ def test_failed_download_is_retried_without_recheck(factory, settings, disk):
     fixed = art(factory, broken.title)
     assert fixed.status == "stored" and "error" not in fixed.meta_json
     assert events(factory) == ["added", "added", "added"]  # папка и два файла, без лишних updated
+
+
+def test_old_messages_are_skipped_with_since(factory, settings, disk):
+    disk.file(FILE, b"%PDF old", name="Старое.pdf")
+    post(factory, f"Записи прошлых лет {FILE}")  # сообщение от 1 ноября 2026
+    report = asyncio.run(resolve_links("yadisk", factory, settings, transport=disk.transport(), retry_delay=0,
+                                       since=datetime(2026, 11, 5, tzinfo=UTC)))
+    assert report.links == {} and count(factory, Link, Link.status == "new") == 1
+    assert run(factory, settings, disk).links == {"resolved": 1}  # вручную, без since, раскрывается

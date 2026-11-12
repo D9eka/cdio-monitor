@@ -8,6 +8,7 @@ import importlib
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime
 
 import httpx
 from sqlalchemy import select
@@ -40,12 +41,16 @@ async def resolve_links(
     session_factory: sessionmaker[Session],
     settings: Settings,
     recheck: bool = False,
+    since: datetime | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     retry_delay: float = 2.0,
 ) -> ResolveReport:
     """Раскрывает новые ссылки типа kind; recheck=True — ещё и перепроверяет уже раскрытые.
 
     Каждая ссылка — отдельная транзакция: ошибка на одной не откатывает остальные.
+    since — только ссылки из сообщений не старше этой даты. Старые пересланные материалы
+    (записи прошлых лет, гигабайты видео) так не качаются, пока их не попросят явно;
+    решать по смыслу, что из старого нужно, будет LLM.
     """
     if kind not in RESOLVERS:
         raise KeyError(f"Раскрытие ссылок типа {kind} пока не поддерживается")
@@ -56,9 +61,10 @@ async def resolve_links(
     courses = _config_courses(settings)
     with session_factory() as session:
         async with module.open_resolver(settings, session, transport=transport, retry_delay=retry_delay) as resolve:
-            rows = session.execute(
-                select(Link.id, Link.url).where(Link.kind == kind, Link.status.in_(statuses)).order_by(Link.id)
-            ).all()
+            query = select(Link.id, Link.url).where(Link.kind == kind, Link.status.in_(statuses)).order_by(Link.id)
+            if since is not None:
+                query = query.join(Item, Item.id == Link.item_id).where(Item.created_at >= since)
+            rows = session.execute(query).all()
             for link_id, url in rows:
                 link = session.get(Link, link_id)
                 sync = ArtifactSync(session, settings, report.stats)

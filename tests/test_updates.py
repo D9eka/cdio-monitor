@@ -10,7 +10,7 @@ from monitor.ingest import save_items
 from monitor.models import Artifact, ArtifactVersion, Blob, Course, Event, Item, Link, Source
 from monitor.schedule import LOCAL_TZ, ensure_source
 from monitor.sources_config import SourcesFile, apply_sources, ensure_owner
-from monitor.updates import CourseIndex, build_cards, daily_digest, is_alert, latest_teacher_actions, now_block
+from monitor.updates import CourseIndex, build_cards, daily_digest, is_alert, latest_teacher_actions
 
 CFG = {
     "program": {"code": "x", "name": "x"},
@@ -94,7 +94,8 @@ def test_chat_cards_only_alerts_and_teachers(db):
 
 def _recording(session, course_id, start, downloaded_at):
     folder = Artifact(external_key=f"bbb:h:{start.isoformat()}", kind="folder", title="Курс", status="stored",
-                      course_id=course_id, modified_at=downloaded_at, meta_json={"start": start.isoformat(), "duration_s": 3600})
+                      course_id=course_id, modified_at=downloaded_at,
+                      meta_json={"recording": {"start": start.isoformat(), "end": None, "duration_s": 3600}})
     session.add(folder)
     session.flush()
     session.add(Artifact(external_key=folder.external_key + ":slide", kind="photo", title="Слайд 1.svg", status="stored",
@@ -177,6 +178,23 @@ def test_yadisk_file_from_chat_is_not_teacher_action(db):
     assert latest_teacher_actions(session, NOW) == []
 
 
+def test_archived_course_is_not_in_news(db):
+    session, chat = db
+    post(session, chat, ("Материалы к семинару в папке", NOW - timedelta(hours=1), "Шолина И."))
+    course(session, "pss").status_manual = "archive"
+    session.flush()
+    assert build_cards(session, NOW - timedelta(days=1), NOW) == []
+    # На странице самого курса видно всё
+    assert len(build_cards(session, NOW - timedelta(days=1), NOW, course(session, "pss").id)) == 1
+
+
+def test_manual_status_survives_config(db):
+    session, _ = db
+    course(session, "pss").status_manual = "ignore"
+    apply_sources(session, SourcesFile.model_validate(CFG))  # в sources.yaml курс активный
+    assert course(session, "pss").current_status == "ignore"
+
+
 def test_daily_digest_paging(db):
     session, chat = db
     post(session, chat, *[(f"Сегодня пары Кулемина онлайн #{d}", NOW - timedelta(days=d), "Староста") for d in range(6)])
@@ -186,38 +204,3 @@ def test_daily_digest_paging(db):
     rest = daily_digest(session, date.fromisoformat(first["next_before"]), days=4)
     assert len(rest["days"]) == 2 and rest["next_before"] is None
     assert rest["days"][0]["groups"][0]["course"]["short"] == "ПСИ"
-
-
-# --- прямо сейчас ---
-
-
-def _pair(session, user, start, minutes=90, title="Практики системной инженерии", location="BigBlueButton"):
-    source = ensure_source(session, user)
-    session.add(Event(user_id=user.id, source_id=source.id, external_id=start.isoformat(), kind="class", title=title,
-                      starts_at=start, ends_at=start + timedelta(minutes=minutes), location=location,
-                      course_id=course(session, "psi").id, meta_json={}))
-    session.flush()
-
-
-def test_now_current_pair_with_join_link(db):
-    session, chat = db
-    user = ensure_owner(session, None)
-    _pair(session, user, NOW - timedelta(minutes=30))
-    psi = course(session, "psi").id
-    save_items(session, chat, [RawItem("room", NOW - timedelta(days=2), text="Комната: https://bbb.urfu.ru/rooms/abc-def/join")])
-    session.execute(Item.__table__.update().values(course_id=psi))
-    session.execute(Link.__table__.update().values(status="skipped"))  # так резолвер помечает комнаты
-    block = now_block(session, user, NOW)
-    assert block["state"] == "current" and block["pair"]["minutes_left"] == 60
-    assert block["pair"]["join_url"] == "https://bbb.urfu.ru/rooms/abc-def/join"
-
-
-def test_now_soon_and_next_day(db):
-    session, _ = db
-    user = ensure_owner(session, None)
-    _pair(session, user, NOW + timedelta(hours=2))
-    assert now_block(session, user, NOW)["state"] == "soon"
-    late = NOW + timedelta(hours=5)  # пара уже прошла, следующая завтра
-    _pair(session, user, NOW + timedelta(days=1))
-    block = now_block(session, user, late)
-    assert block["state"] == "none" and len(block["next_day"]["pairs"]) == 1

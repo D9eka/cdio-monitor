@@ -168,3 +168,74 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--lin
 .modal-back { position: fixed; inset: 0; background: rgb(0 0 0 / 40%); display: flex; align-items: center; justify-content: center; z-index: 10; padding: 16px; }
 .modal { background: var(--bg); border-radius: 12px; padding: 16px; width: min(520px, 100%); max-height: 90vh; overflow: auto; position: relative; }
 .modal-close { position: absolute; top: 8px; right: 12px; }
+
+/* --- сегодня: день отдыха, конец дня, предупреждения --- */
+.rest-day {
+  display: flex; align-items: center; gap: 18px; padding: 22px 24px; border-radius: 16px; color: #14352a;
+  background: linear-gradient(135deg, #d9f7e8 0%, #e6f0ff 55%, #fdf0dc 100%);
+  border: 1px solid color-mix(in srgb, var(--ok) 25%, transparent);
+}
+.rest-day-emoji { font-size: 2.6rem; line-height: 1; }
+.rest-day-title { font-size: 1.45rem; font-weight: 700; }
+.rest-day-text { opacity: 0.8; margin-top: 2px; }
+@media (prefers-color-scheme: dark) {
+  .rest-day { color: #e3f5ec; background: linear-gradient(135deg, #12392b 0%, #1a2a47 55%, #3a2c16 100%); }
+}
+.day-over { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); }
+.day-over-icon { font-size: 1.6rem; }
+.today-deadlines { margin-top: 8px; }
+.banner-warn { margin-top: 12px; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+.banner-warn code { font-size: 0.85rem; }
+
+/* --- события: сроки, пары в ленте --- */
+.events-day h3 { margin-top: 0.9em; }
+.event-mini { display: flex; gap: 12px; align-items: baseline; padding: 9px 12px; margin-bottom: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; color: var(--text); }
+.event-mini:hover { border-color: var(--accent); text-decoration: none; }
+.event-time { min-width: 4.5em; font-weight: 600; font-variant-numeric: tabular-nums; }
+.event-time .muted { display: block; font-weight: 400; font-size: 0.85rem; }
+.event-body { flex: 1; min-width: 0; }
+.deadline { display: flex; gap: 12px; align-items: flex-start; padding: 9px 12px; margin-bottom: 6px; background: var(--card); border: 1px solid var(--line); border-left: 4px solid color-mix(in srgb, var(--warn) 55%, var(--line)); border-radius: 10px; }
+.deadline[role="button"] { cursor: pointer; }
+.deadline-icon { font-size: 1.1rem; min-width: 1.5em; text-align: center; }
+.deadline-soon { border-left-color: var(--bad); background: color-mix(in srgb, var(--bad) 5%, var(--card)); }
+.deadline-passed { opacity: 0.6; }
+.deadline.pair-cancelled .pair-title { text-decoration: line-through; }
+
+/* --- пара целиком --- */
+.pair-card { margin-bottom: 10px; }
+.pair-card .pair { margin-bottom: 6px; }
+.pair-card-current .pair { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok); }
+.pair-card-past .pair { opacity: 0.85; }
+.pair-live { color: var(--ok); font-weight: 600; font-size: 0.85rem; margin-bottom: 4px; }
+.button-link.big { display: block; text-align: center; padding: 0.7em; font-size: 1.05rem; font-weight: 600; margin-bottom: 6px; }
+.pair-past { display: flex; flex-direction: column; gap: 6px; }
+.pair-past > .button-link { align-self: flex-start; }
+.pair-summary { margin-top: 2px; }
+.attachments { margin-top: 6px; padding: 2px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.status-switch { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 8px; }
+.status-switch button.active { border-color: var(--accent); color: var(--accent); }
+.archive-toggle { margin: 16px 0 10px; }
+.tile-archived { opacity: 0.75; }
+
+/* --- расписание по звонкам --- */
+.week-hours .week-body { position: relative; }
+.week-slot-label { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 0.68rem; color: var(--muted); line-height: 1.25; border-top: 1px solid var(--line); }
+.week-slot-label strong { font-size: 0.9rem; color: var(--text); }
+.week-body { background-image: none; }
+.week-slot { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
+.week-break { position: absolute; left: 0; right: 0; background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--line) 70%, transparent) 5px 6px); }
+.week-pair-past { opacity: 0.62; }
+.week-pair-current { box-shadow: 0 0 0 2px var(--ok); }
+.week-deadlines { min-height: 30px; padding: 3px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+.week-deadlines-label { font-size: 0.68rem; color: var(--muted); text-align: center; }
+.week-deadline {
+  font-size: 0.68rem; line-height: 1.2; padding: 2px 4px; text-align: left; border-radius: 5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  background: color-mix(in srgb, var(--warn) 14%, var(--card)); border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line));
+}
+.week-deadline.past { opacity: 0.55; }
+.day-strip .dots { display: flex; gap: 3px; }
+.day-strip .dot-deadline { background: var(--warn); }
+.pair-tap { cursor: pointer; }
+.pair-tap-past { opacity: 0.7; }
+.toolbar { flex-wrap: wrap; align-items: center; }
+.toolbar button { white-space: nowrap; }

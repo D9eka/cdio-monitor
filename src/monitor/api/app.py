@@ -2,23 +2,45 @@
 
 Только для этого компьютера: сервер слушает 127.0.0.1 (см. HOST), входа пока нет.
 Вход через Telegram и доступ снаружи появятся в сайте v1.
+
+Пока сервер работает, источники обновляются сами (scheduler.AutoSync), если это не выключено в .env.
 """
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from monitor.api import files, routes
+from monitor.api import files, routes, sync
 
 # Жёстко, не настройкой: без входа сайт не должен быть доступен из сети
 HOST = "127.0.0.1"
 WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
 
-app = FastAPI(title="Монитор")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    from monitor.config import get_settings
+    from monitor.db import make_session_factory
+    from monitor.scheduler import AutoSync
+
+    settings = get_settings()
+    autosync = None
+    if settings.auto_sync_minutes > 0:
+        autosync = AutoSync(settings, make_session_factory())
+        autosync.start()
+    app.state.autosync = autosync
+    yield
+    if autosync is not None:
+        autosync.shutdown()
+
+
+app = FastAPI(title="Монитор", lifespan=lifespan)
 app.include_router(routes.router)
 app.include_router(files.router)
+app.include_router(sync.router)
 
 
 @app.get("/health")

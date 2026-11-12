@@ -8,7 +8,7 @@ import pytest
 from fake_recordings import BBB, RID, TOLK, FakeRecordings
 from sqlalchemy import func, select
 
-from monitor.artifacts import ArtifactSync, Origin, RemoteFile
+from monitor.artifacts import ArtifactSync, Origin, RemoteFile, is_recording
 from monitor.config import Settings
 from monitor.connectors.base import RawItem
 from monitor.db import make_session_factory, upgrade_db
@@ -124,6 +124,7 @@ def test_bbb_recording(factory, settings, rec):
     arts = by_title(factory)
     folder = arts["Практики системной инженерии 2025"]
     assert folder.kind == "folder" and folder.meta_json["duration_s"] == 4935
+    assert is_recording(folder) and folder.meta_json["recording"]["duration_s"] == 4935
     video = arts["video-0.m4v"]
     assert video.status == "stored" and video.kind == "video" and video.parent_id == folder.id
     assert "webcams.mp4" not in arts  # полное видео уже есть
@@ -168,6 +169,8 @@ def test_tolk_recording(factory, settings, rec):
     arts = by_title(factory)
     folder = arts["Запись Цифровые технологии управления предприятием (Баженов О.В. СБ 10:15)"]
     assert folder.meta_json["duration_s"] == 11354
+    rec_info = folder.meta_json["recording"]
+    assert rec_info["duration_s"] == 11354 and rec_info["end"] > rec_info["start"]
     assert folder.meta_json["transcription_url"].startswith("https://speechcore")
     assert arts["video-900p.mp4"].status == "stored"
     assert rec.downloads == ["/recording-blob/XnKvD9clQu6lgqKi7ses/900p"]  # одна запись, лучшее качество
@@ -255,6 +258,28 @@ def test_migration_splits_glued_links(tmp_path):
     con = sqlite3.connect(tmp_path / "m.db")
     rows = sorted(con.execute("select url, kind from links"))
     assert rows == sorted([(PRES_URL, "bbb"), (VIDEO_URL, "bbb")])
+
+
+def test_migration_marks_old_recordings(tmp_path):
+    """Миграция 0007: записи, скачанные до признака meta.recording, узнаются по-прежнему."""
+    import json
+    import sqlite3
+
+    url = f"sqlite:///{(tmp_path / 'm.db').as_posix()}"
+    upgrade_db_to(url, "0006")
+    con = sqlite3.connect(tmp_path / "m.db")
+    meta = {"start": "2026-09-12T07:17:56+00:00", "duration_s": 4935}
+    for key in ("bbb:h:r1", "yadisk:folder"):
+        con.execute("insert into artifacts (external_key, kind, status, meta_json, created_at) values (?, 'folder', 'stored', ?, '2026-01-01')",
+                    (key, json.dumps(meta)))
+    con.commit()
+    con.close()
+
+    upgrade_db(url)
+    con = sqlite3.connect(tmp_path / "m.db")
+    rows = dict(con.execute("select external_key, meta_json from artifacts"))
+    assert json.loads(rows["bbb:h:r1"])["recording"] == {"start": meta["start"], "end": None, "duration_s": 4935}
+    assert "recording" not in json.loads(rows["yadisk:folder"])
 
 
 def upgrade_db_to(url: str, revision: str) -> None:

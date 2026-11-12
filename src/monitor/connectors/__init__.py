@@ -4,6 +4,7 @@
 и отдаёт сеанс с методом connector(source). Необязательные расширения, которые ядро вызывает,
 если они есть:
 - сеанс: async discover(session, cfg) -> list[Source] — источник сам находит свои ленты (курсы eLearn);
+- коннектор: async deadlines() -> list[DeadlineIn] — сроки источника (полный список), см. deadlines.py;
 - коннектор: async sync_files(sync, source) — файлы источника через общий ArtifactSync.
 Новый источник = новый файл здесь и строка в реестре.
 """

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, fileUrl, type ArtifactInfo, type Item, type Pair } from "./api";
-import { dateTime, isoToLocalInput, localInputToIso, size, time } from "./format";
+import { api, eventTime, fileUrl, type ArtifactInfo, type CalendarEvent, type Deadline, type Item, type Pair } from "./api";
+import { UpdateCard } from "./cards";
+import { dateTime, dayKey, dayLabel, duration, isoToLocalInput, localInputToIso, relative, size, time } from "./format";
 
 // Загрузка данных страницы: состояние, ошибка, перезагрузка после правок
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
@@ -126,8 +127,10 @@ export function PairRow({ pair, editable, onChange }: { pair: Pair; editable?: b
 // Сообщение, задание или объявление
 export function ItemCard({ item, showCourse }: { item: Item; showCourse?: boolean }) {
   const [open, setOpen] = useState(false);
-  const long = item.text.length > 400;
-  const text = open || !long ? item.text : item.text.slice(0, 400) + "…";
+  // Файлы прикреплены ниже: строка «Файлы: a.pdf, b.pdf» в тексте их только повторяет
+  const full = item.files.length ? item.text.replace(/^Файлы: .*$\n?/m, "").trimEnd() : item.text;
+  const long = full.length > 400;
+  const text = open || !long ? full : full.slice(0, 400) + "…";
   return (
     <article className="card">
       <div className="card-head">
@@ -148,6 +151,13 @@ export function ItemCard({ item, showCourse }: { item: Item; showCourse?: boolea
         <button className="link" onClick={() => setOpen(!open)}>
           {open ? "свернуть" : "показать полностью"}
         </button>
+      )}
+      {item.files.length > 0 && (
+        <div className="attachments">
+          {item.files.map((f) => (
+            <FileRow key={f.id} file={f} />
+          ))}
+        </div>
       )}
       {item.links.length > 0 && (
         <div className="links">
@@ -181,5 +191,122 @@ export function FileRow({ file }: { file: ArtifactInfo }) {
         {file.removed && " · удалён в источнике"}
       </span>
     </div>
+  );
+}
+
+// --- пары и сроки ---
+
+// Пара целиком: идёт — «Подключиться», прошла — запись и что было в этот день, впереди — правки
+export function PairCard({ pair, editable, onChange }: { pair: Pair; editable?: boolean; onChange?: () => void }) {
+  return (
+    <div className={`pair-card pair-card-${pair.state}`}>
+      {pair.state === "current" && <div className="pair-live">● Идёт сейчас</div>}
+      {pair.alert && <div className="now-alert">🔔 {pair.alert}</div>}
+      <PairRow pair={pair} editable={editable && pair.state !== "past"} onChange={onChange} />
+      {pair.state !== "past" && pair.join_url && (
+        <a className={`button-link ${pair.state === "current" ? "primary big" : ""}`} href={pair.join_url} target="_blank" rel="noreferrer">
+          Подключиться
+        </a>
+      )}
+      {pair.state === "past" && (
+        <div className="pair-past">
+          {pair.recording ? (
+            <Link to={`/recordings/${pair.recording.id}`} className="button-link primary">
+              ▶ Запись · {duration(pair.recording.duration_s)}
+              {pair.recording.slides > 0 && ` · слайдов ${pair.recording.slides}`}
+            </Link>
+          ) : (
+            <span className="muted small">Записи этой пары нет</span>
+          )}
+          {pair.summary && pair.summary.length > 0 && (
+            <div className="pair-summary">
+              <div className="muted small">Что было в этот день:</div>
+              {pair.summary.map((c, i) => (
+                <UpdateCard key={i} card={c} showCourse={false} />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Срок: сколько осталось, курс, откуда, переносили ли
+export function DeadlineCard({ deadline, onClick }: { deadline: Deadline; onClick?: () => void }) {
+  const soon = !deadline.passed && new Date(deadline.due_at).getTime() - Date.now() < 2 * 86400000;
+  const title = deadline.url ? (
+    <a href={deadline.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
+      {deadline.title}
+    </a>
+  ) : (
+    deadline.title
+  );
+  return (
+    <div
+      className={`deadline ${soon ? "deadline-soon" : ""} ${deadline.passed ? "deadline-passed" : ""} pair-${deadline.status}`}
+      onClick={onClick}
+      role={onClick ? "button" : undefined}
+    >
+      <div className="deadline-icon">⏰</div>
+      <div className="pair-body">
+        <div className="pair-title">
+          {title} <CourseTag course={deadline.course} />
+          {deadline.manual && <span className="badge">вручную</span>}
+          {deadline.status === "cancelled" && <span className="badge badge-cancelled">отменён</span>}
+        </div>
+        <div className="muted small">
+          до {dayLabel(deadline.due_at).toLowerCase()}, {time(deadline.due_at)} · {relative(deadline.due_at)}
+          {deadline.moved_from && <span className="warn"> · перенесли с {dateTime(deadline.moved_from)}</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Пара строкой в ленте ближайших событий
+export function PairMini({ pair }: { pair: Pair }) {
+  return (
+    <Link to={pair.course ? `/courses/${pair.course.id}` : "/schedule"} className="event-mini">
+      <span className="event-time">
+        {time(pair.starts_at)}
+        {pair.ends_at && <span className="muted">–{time(pair.ends_at)}</span>}
+      </span>
+      <span className="event-body">
+        <span className="pair-title">{pair.title}</span> <CourseTag course={pair.course} />
+        <span className="muted small">
+          {" "}
+          · {pair.location ?? "место не указано"}
+          {pair.online && " · онлайн"}
+        </span>
+        {pair.alert && <span className="small warn"> 🔔</span>}
+      </span>
+    </Link>
+  );
+}
+
+// События по дням: «Сегодня», «Завтра», «пн, 16 ноября»
+export function EventsByDay({ events, onDeadline }: { events: CalendarEvent[]; onDeadline?: (d: Deadline) => void }) {
+  const days: [string, CalendarEvent[]][] = [];
+  for (const e of events) {
+    const key = dayKey(eventTime(e));
+    if (!days.length || days[days.length - 1][0] !== key) days.push([key, []]);
+    days[days.length - 1][1].push(e);
+  }
+  return (
+    <>
+      {days.map(([key, list]) => (
+        <div key={key} className="events-day">
+          <h3>{dayLabel(eventTime(list[0]))}</h3>
+          {list.map((e) =>
+            e.kind === "pair" ? (
+              <PairMini key={`p${e.id}`} pair={e} />
+            ) : (
+              <DeadlineCard key={`d${e.id}`} deadline={e} onClick={onDeadline && (() => onDeadline(e))} />
+            ),
+          )}
+        </div>
+      ))}
+    </>
   );
 }

@@ -6,13 +6,13 @@ GET /api/recordings/<key> отдаёт название, дату, длител�
 """
 
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 
-from monitor.artifacts import ArtifactSync, Origin, RemoteFile
+from monitor.artifacts import ArtifactSync, Origin, Recording, RemoteFile
 from monitor.http import Forbidden, HttpSource
 from monitor.resolvers.base import NoAccess, NotARecording
 
@@ -74,7 +74,9 @@ async def open_resolver(settings, session, transport=None, retry_delay: float = 
                         _download(src, file_url),
                     )
                 )
-            await sync.bundle(folder, files, origin)
+            duration = data.get("duration")
+            end = created + timedelta(seconds=duration) if created and duration else None
+            await sync.bundle(folder, files, origin, recording=Recording(created, end, duration))
 
         yield resolve
 

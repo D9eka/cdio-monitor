@@ -9,9 +9,10 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy.orm import Session
 
 from monitor.config import Settings
-from monitor.lk.client import LkClient
+from monitor.lk.client import COOKIES_KIND, LK_URL, LkClient, SessionExpired, make_http
 from monitor.models import User
 from monitor.schedule import Entry, ImportStats, ensure_source, import_entries, parse_week
+from monitor.secrets import get_secret
 from monitor.sources_config import load_sources
 
 PAGE = timedelta(days=14)
@@ -46,3 +47,19 @@ async def sync_schedule(session: Session, settings: Settings, client: LkClient, 
     source.last_synced_at = datetime.now(UTC)
     source.last_status = "ok"
     return stats
+
+
+async def sync_from_lk(session: Session, settings: Settings, user: User, weeks_ahead: int = 4, transport=None) -> ImportStats:
+    """Расписание с сохранённым входом в ЛК. Нет входа — RuntimeError; сессия истекла — SessionExpired,
+    и источник получает статус auth_expired (сайт попросит войти заново)."""
+    cookies = get_secret(session, settings, user.id, COOKIES_KIND, LK_URL)
+    if cookies is None:
+        raise RuntimeError("Нет входа в ЛК. Выполните: monitor lk login")
+    try:
+        async with make_http(cookies, transport) as http:
+            return await sync_schedule(session, settings, LkClient(http), user, weeks_ahead)
+    except SessionExpired:
+        session.rollback()
+        ensure_source(session, user).last_status = "auth_expired"
+        session.commit()
+        raise

@@ -19,7 +19,7 @@ from monitor.elearn import auth
 from monitor.elearn.client import ElearnClient, InvalidToken, NotAllowed, redact
 from monitor.elearn.courses import ElearnCourse, is_current
 from monitor.ingest import save_items
-from monitor.models import Artifact, ArtifactEvent, Course, Credential, Item, Link, Source
+from monitor.models import Artifact, ArtifactEvent, ArtifactSource, Course, Credential, Event, Item, Link, Source
 from monitor.normalize.html import html_to_text
 from monitor.resolvers import resolve_links
 from monitor.secrets import SecretsError, get_secret, init_key, put_secret
@@ -277,6 +277,35 @@ def test_edited_assignment_is_new_version_in_same_thread(factory, settings, mood
     with factory() as s:
         versions = list(s.scalars(select(Item).where(Item.thread_id == "mod:12")))
     assert len(versions) == 2
+
+
+def test_deadlines_through_common_contract(factory, settings, moodle):
+    report = next(r for r in run_sync(factory, settings, moodle) if r.deadlines and (r.deadlines.added or r.deadlines.moved))
+    assert report.deadlines.added == 1
+    with factory() as s:
+        [event] = s.scalars(select(Event).where(Event.kind == "deadline"))
+        essay = s.scalar(select(Item).where(Item.thread_id == "mod:12"))
+        assert event.starts_at.replace(tzinfo=UTC) == datetime.fromtimestamp(NOW + 7 * DAY, UTC)
+        assert event.course_id == essay.course_id and event.meta_json["item_id"] == essay.id
+
+    moodle.assignment["duedate"] += 3 * DAY  # перенесли срок
+    moodle.assignment["timemodified"] = NOW
+    report = next(r for r in run_sync(factory, settings, moodle) if r.deadlines and (r.deadlines.added or r.deadlines.moved))
+    assert report.deadlines.moved == 1
+    with factory() as s:
+        [event] = s.scalars(select(Event).where(Event.kind == "deadline"))
+        assert event.meta_json["history"][0]["was"] == datetime.fromtimestamp(NOW + 7 * DAY, UTC).isoformat()
+        latest = s.scalar(select(Item).where(Item.thread_id == "mod:12").order_by(Item.created_at.desc()))
+        assert event.meta_json["item_id"] == latest.id  # срок ведёт на последнюю версию задания
+
+
+def test_assignment_files_are_attached_to_its_item(factory, settings, moodle):
+    run_sync(factory, settings, moodle)
+    with factory() as s:
+        essay = s.scalar(select(Item).where(Item.thread_id == "mod:12"))
+        attached = s.scalars(select(Artifact.title).join(ArtifactSource, ArtifactSource.artifact_id == Artifact.id)
+                             .where(ArtifactSource.item_id == essay.id, Artifact.kind != "folder"))
+        assert list(attached) == ["Требования.docx"]
 
 
 def test_no_token(engine, settings, moodle):
