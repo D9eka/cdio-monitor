@@ -64,6 +64,7 @@ class AutoSync:
         days = self.settings.auto_resolve_days
         links_title = "Ссылки из сообщений: Диск, eLearn, записи пар" + (f" (за {days} дней)" if days > 0 else "")
         self.add("links", links_title, every, resolve_new_links)
+        self.add("texts", "Текст из документов и OCR", every, normalize_texts)
         self.add("schedule", "Расписание из ЛК", RARE_HOURS * 60, sync_lk)
         self.add("recheck", "Обновления на Яндекс.Диске", RARE_HOURS * 60, recheck_yadisk)
 
@@ -166,6 +167,18 @@ def recheck_yadisk(settings: Settings, session_factory: sessionmaker[Session]) -
     report = asyncio.run(resolve_links("yadisk", session_factory, settings, recheck=True, since=fresh_since(settings)))
     changes = sum(report.stats.events.values())
     return f"ссылок {sum(report.links.values())}, изменений в файлах {changes}"
+
+
+NORMALIZE_BUDGET_S = 600  # за прогон: OCR долгий, остальное доделается в следующий раз
+
+
+def normalize_texts(settings: Settings, session_factory: sessionmaker[Session]) -> str:
+    from monitor.normalize.run import normalize_pending
+
+    stats = normalize_pending(session_factory, settings, time_budget=NORMALIZE_BUDGET_S)
+    done = sum(stats.statuses.values())
+    line = f"разобрано документов {done}, с текстом {stats.statuses['ok']}, сообщений {stats.items}"
+    return line + ("; остальное в следующий раз" if stats.stopped_early else "")
 
 
 def sync_lk(settings: Settings, session_factory: sessionmaker[Session]) -> str:

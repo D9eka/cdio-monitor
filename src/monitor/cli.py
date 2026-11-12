@@ -548,6 +548,43 @@ def schedule_undo(event_id: int) -> None:
 
 
 @app.command()
+def normalize(
+    limit: int = typer.Option(0, help="Сколько документов разобрать за раз; 0 — все"),
+    no_ocr: bool = typer.Option(False, "--no-ocr", help="Без распознавания картинок и сканов"),
+) -> None:
+    """Достать текст из документов (PDF, DOCX, PPTX, XLSX, HTML, картинки через OCR) для чтения и поиска."""
+    import time
+
+    from monitor.db import make_session_factory, upgrade_db
+    from monitor.normalize.run import normalize_pending
+    from monitor.ocr import find_ocr
+
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    settings = get_settings()
+    upgrade_db(settings.database_url)
+    ocr = None if no_ocr else find_ocr(settings)
+    if ocr is None and not no_ocr:
+        typer.secho("Tesseract не найден: картинки и сканы подождут (статус «нужен OCR»)", fg=typer.colors.YELLOW)
+
+    def progress(i: int, total: int) -> None:
+        if i % 50 == 0:
+            typer.echo(f"  {i}/{total}", err=True)
+
+    started = time.monotonic()
+    stats = normalize_pending(make_session_factory(), settings, limit=limit or None, ocr=ocr, progress=progress)
+    names = {"ok": "с текстом", "empty": "без текста", "no_ocr": "нужен OCR", "unsupported": "формат не разбирается",
+             "not_text": "не текст (видео, SVG, архивы)", "failed": "ошибка"}
+    typer.echo(f"Сообщений добавлено в поиск: {stats.items}")
+    typer.echo("Документы: " + (", ".join(f"{names.get(k, k)} {v}" for k, v in stats.statuses.items()) or "всё уже разобрано"))
+    typer.echo(f"Кусков текста: {stats.chunks}, скопировано у одинаковых файлов: {stats.copied}, "
+               f"за {time.monotonic() - started:.0f} с")
+    if stats.ocr_calls:
+        typer.echo(f"OCR: {stats.ocr_calls} раз, в среднем {stats.ocr_seconds / stats.ocr_calls:.1f} с")
+    if stats.stopped_early:
+        typer.echo("Остальное — при следующем запуске")
+
+
+@app.command()
 def web(port: int = typer.Option(8000, help="Порт"), open_browser: bool = typer.Option(True, "--open/--no-open")) -> None:
     """Запустить сайт на этом компьютере (только 127.0.0.1, снаружи недоступен)."""
     import threading

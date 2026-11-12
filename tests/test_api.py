@@ -12,7 +12,7 @@ from monitor.config import Settings
 from monitor.connectors.base import RawItem
 from monitor.db import Base, make_engine, make_session_factory
 from monitor.ingest import save_items
-from monitor.models import Artifact, ArtifactSource, Blob, Event, Item
+from monitor.models import Artifact, ArtifactSource, Blob, Chunk, Event, Item
 from monitor.schedule import LOCAL_TZ, ensure_source
 from monitor.sources_config import SourcesFile, apply_sources, ensure_owner
 from monitor.storage import BlobStore
@@ -195,3 +195,21 @@ def test_sync_disabled_without_lifespan(client):
     c, _ = client
     assert c.get("/api/sync").json() == {"enabled": False, "jobs": []}
     assert c.post("/api/sync").status_code == 409
+
+
+def test_document_text_and_search(client):
+    c, factory = client
+    with factory() as s:
+        doc = s.scalar(select(Artifact).where(Artifact.title == "ТЗ.pdf"))
+        doc.meta_json = {"normalized": {"status": "ok"}}
+        s.add(Chunk(artifact_id=doc.id, position=0, locator={"page": 2}, text="Требования к эссе: пять страниц"))
+        s.commit()
+        doc_id = doc.id
+    page = c.get(f"/api/documents/{doc_id}").json()
+    assert page["text_status"] == "ok" and page["chunks"][0]["locator"] == {"page": 2}
+    assert c.get("/api/documents/999999").status_code == 404
+
+    [hit] = c.get("/api/search", params={"q": "требования эссе"}).json()["results"]
+    assert hit["type"] == "document" and hit["id"] == doc_id and "\x02" in hit["snippet"]
+    files = c.get(f"/api/courses/{page['course']['id']}/materials").json()
+    assert any(f["text_status"] == "ok" for g in files for f in g["files"])

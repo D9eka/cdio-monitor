@@ -19,6 +19,16 @@ const STATUS: Record<string, string> = {
   unsupported: "формат не поддержан",
 };
 
+const TEXT_STATUS: Record<string, string> = {
+  ok: "текст есть",
+  empty: "текста нет",
+  pending: "ещё не разобрано",
+  no_ocr: "нужен OCR",
+  unsupported: "формат не разбирается (DOC, PPT…)",
+  not_text: "не текст (видео, SVG, архивы)",
+  failed: "ошибка",
+};
+
 export default function SourcesPage() {
   const { data, error } = useLoad(api.sources, []);
   if (!data) return <Loading error={error} />;
@@ -59,6 +69,18 @@ export default function SourcesPage() {
               <td>{l.kind}</td>
               <td>{STATUS[l.status] ?? l.status}</td>
               <td>{l.count}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h2>Текст из файлов</h2>
+      <table>
+        <tbody>
+          {data.texts.map((t) => (
+            <tr key={t.status}>
+              <td>{TEXT_STATUS[t.status] ?? t.status}</td>
+              <td>{t.count}</td>
             </tr>
           ))}
         </tbody>

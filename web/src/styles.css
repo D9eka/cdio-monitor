@@ -239,3 +239,16 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--lin
 .pair-tap-past { opacity: 0.7; }
 .toolbar { flex-wrap: wrap; align-items: center; }
 .toolbar button { white-space: nowrap; }
+
+/* --- поиск и текст документов --- */
+.search-box { flex: 1; min-width: 160px; max-width: 320px; margin-left: auto; }
+.search-box input { width: 100%; }
+.search-box-big { max-width: none; margin: 4px 0 14px; }
+.search-box-big input { font-size: 1.05rem; padding: 0.5em 0.7em; }
+mark { background: color-mix(in srgb, #facc15 55%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+.search-snippet { margin-top: 4px; font-size: 0.92rem; overflow-wrap: anywhere; }
+.search-hit-archived { opacity: 0.7; }
+.doc-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+.doc-chunk { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; scroll-margin-top: 70px; }
+.doc-loc { font-size: 0.8rem; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+@media (max-width: 600px) { .search-box { max-width: none; margin-left: 0; } }

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { api, fileUrl } from "../api";
 import { CourseTag, Loading, useLoad } from "../components";
 import { clock, day, duration } from "../format";
@@ -10,6 +10,8 @@ export default function RecordingPage() {
   const video = useRef<HTMLVideoElement>(null);
   const [videoIdx, setVideoIdx] = useState(0);
   const [now, setNow] = useState(0);
+  // /recordings/5?t=812 — открыть на этой секунде (ссылка из поиска по слайдам, позже из расшифровки)
+  const start = Number(useSearchParams()[0].get("t")) || 0;
   if (!data) return <Loading error={error} />;
 
   const current = data.videos[videoIdx];
@@ -42,6 +44,9 @@ export default function RecordingPage() {
           src={fileUrl(current.id)}
           controls
           preload="metadata"
+          onLoadedMetadata={(e) => {
+            if (start) e.currentTarget.currentTime = start;
+          }}
           onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)}
         />
       ) : (

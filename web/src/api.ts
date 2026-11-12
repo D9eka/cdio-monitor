@@ -24,6 +24,7 @@ export type ArtifactInfo = {
   removed: boolean;
   modified_at: string | null;
   downloadable: boolean;
+  text_status?: string | null;
   course: CourseRef | null;
 };
 
@@ -140,6 +141,7 @@ export type SourcesStatus = {
   sources: { id: number; type: string; name: string; status: string | null; last_synced_at: string | null; items: number }[];
   links: { kind: string; status: string; count: number }[];
   files: { origin: string; status: string; count: number }[];
+  texts: { status: string; count: number }[];
 };
 
 export type SyncJob = {
@@ -186,6 +188,9 @@ export const api = {
   sources: () => request<SourcesStatus>("/api/sources"),
   syncStatus: () => request<{ enabled: boolean; jobs: SyncJob[] }>("/api/sync"),
   syncNow: () => post<{ ok: boolean }>("/api/sync"),
+  document: (id: number) => request<DocumentText>(`/api/documents/${id}`),
+  search: (q: string, courseId?: number) =>
+    request<{ q: string; results: SearchHit[] }>(`/api/search?q=${encodeURIComponent(q)}${courseId ? `&course_id=${courseId}` : ""}`),
   cancel: (id: number, note?: string) => post(`/api/schedule/${id}/cancel`, { note }),
   move: (id: number, body: { starts_at?: string; location?: string; teacher?: string; note?: string }) =>
     post(`/api/schedule/${id}/move`, body),
@@ -195,3 +200,32 @@ export const api = {
 };
 
 export const fileUrl = (id: number, download = false) => `/api/files/${id}${download ? "?download=true" : ""}`;
+
+export type Locator = { page?: number; slide?: number; t?: number; sheet?: string; part?: number; chapter?: number };
+
+export type DocumentText = {
+  id: number;
+  title: string | null;
+  kind: string;
+  mime: string | null;
+  size: number | null;
+  downloadable: boolean;
+  removed: boolean;
+  course: { id: number; name: string; short: string } | null;
+  folder: string | null;
+  recording_id: number | null;
+  text_status: string | null;
+  text_error: string | null;
+  chunks: { position: number; locator: Locator; text: string }[];
+};
+
+export type SearchHit = {
+  type: "document" | "slide" | "item";
+  id: number;
+  title: string;
+  course: { id: number; name: string; short: string; active: boolean } | null;
+  snippet: string;
+  locator: Locator | null;
+  hits: number;
+  extra: { recording_id?: number; kind?: string; folder?: string | null; url?: string | null; author?: string | null; source?: string | null; at?: string | null };
+};

@@ -1,8 +1,10 @@
 import { Link, NavLink, Route, Routes } from "react-router-dom";
 import CoursePage from "./pages/Course";
 import CoursesPage from "./pages/Courses";
+import DocumentPage from "./pages/Document";
 import DigestPage from "./pages/Digest";
 import RecordingPage from "./pages/Recording";
+import SearchPage, { SearchBox } from "./pages/Search";
 import SchedulePage from "./pages/Schedule";
 import SourcesPage from "./pages/Sources";
 import TodayPage from "./pages/Today";
@@ -25,6 +27,7 @@ export default function App() {
             </NavLink>
           ))}
         </nav>
+        <SearchBox />
       </header>
       <main>
         <Routes>
@@ -34,6 +37,8 @@ export default function App() {
           <Route path="/courses/:id" element={<CoursePage />} />
           <Route path="/recordings/:id" element={<RecordingPage />} />
           <Route path="/schedule" element={<SchedulePage />} />
+          <Route path="/documents/:id" element={<DocumentPage />} />
+          <Route path="/search" element={<SearchPage />} />
           <Route path="/sources" element={<SourcesPage />} />
           <Route path="*" element={<p className="muted">Такой страницы нет.</p>} />
         </Routes>

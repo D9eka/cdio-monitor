@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from monitor.api import files, routes, sync
+from monitor.api import documents, files, routes, sync
 
 # Жёстко, не настройкой: без входа сайт не должен быть доступен из сети
 HOST = "127.0.0.1"
@@ -41,6 +41,7 @@ app = FastAPI(title="Монитор", lifespan=lifespan)
 app.include_router(routes.router)
 app.include_router(files.router)
 app.include_router(sync.router)
+app.include_router(documents.router)
 
 
 @app.get("/health")

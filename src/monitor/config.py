@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -43,9 +43,20 @@ class Settings(BaseSettings):
     # Старое качается вручную: monitor resolve. 0 — без ограничения
     auto_resolve_days: int = 60
 
+    # OCR: Tesseract. Пусто — ищется в PATH и в C:\Program Files\Tesseract-OCR
+    tesseract_cmd: Path | None = None
+    tessdata_dir: Path = Path("data/tessdata")  # модели rus и eng; нет папки — модели самого Tesseract
+    ocr_langs: str = "rus+eng"
+
     llm_base_url: str | None = None
     llm_api_key: str | None = None
     llm_model: str | None = None
+
+    @field_validator("tesseract_cmd", "blobs_path", mode="before")
+    @classmethod
+    def _empty_path_is_none(cls, value):
+        # «TESSERACT_CMD=» в .env — не задано, а не текущая папка
+        return None if value == "" else value
 
     @property
     def blobs_dir(self) -> Path:

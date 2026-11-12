@@ -90,6 +90,8 @@ def _artifact(a: Artifact, courses: dict[int, Course] | None = None) -> dict:
         "modified_at": _aware(a.modified_at),
         "downloadable": a.blob_id is not None,
         "course": _course(courses.get(a.course_id)) if courses else None,
+        # ok — текст достан и его можно читать на сайте (normalize/run.py)
+        "text_status": ((a.meta_json or {}).get("normalized") or {}).get("status"),
     }
 
 
@@ -379,10 +381,13 @@ def sources_status(session: Session = Depends(get_session)) -> dict:
         result.append({"id": s.id, "type": s.type, "name": s.name, "status": s.last_status,
                        "last_synced_at": _aware(s.last_synced_at), "items": items.get(s.id, 0)})
     links = Counter((k, st) for k, st in session.execute(select(Link.kind, Link.status)))
-    files = Counter((a.external_key or "telegram:").split(":", 1)[0] + "|" + a.status
-                    for a in session.scalars(select(Artifact).where(Artifact.kind != "folder")))
+    arts = list(session.scalars(select(Artifact).where(Artifact.kind != "folder")))
+    files = Counter((a.external_key or "telegram:").split(":", 1)[0] + "|" + a.status for a in arts)
+    texts = Counter(((a.meta_json or {}).get("normalized") or {}).get("status", "pending")
+                    for a in arts if a.blob_id is not None and a.removed_at is None)
     return {
         "sources": result,
         "links": [{"kind": k, "status": st, "count": n} for (k, st), n in sorted(links.items())],
         "files": [{"origin": key.split("|")[0], "status": key.split("|")[1], "count": n} for key, n in sorted(files.items())],
+        "texts": [{"status": st, "count": n} for st, n in texts.most_common()],
     }

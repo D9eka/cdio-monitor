@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, eventTime, fileUrl, type ArtifactInfo, type CalendarEvent, type Deadline, type Item, type Pair } from "./api";
+import { api, eventTime, fileUrl, type ArtifactInfo, type CalendarEvent, type Deadline, type Item, type Locator, type Pair } from "./api";
 import { UpdateCard } from "./cards";
 import { dateTime, dayKey, dayLabel, duration, isoToLocalInput, localInputToIso, relative, size, time } from "./format";
 
@@ -190,6 +190,11 @@ export function FileRow({ file }: { file: ArtifactInfo }) {
         {!file.downloadable && " · не скачано"}
         {file.removed && " · удалён в источнике"}
       </span>
+      {file.text_status === "ok" && (
+        <Link to={`/documents/${file.id}`} className="small">
+          текст
+        </Link>
+      )}
     </div>
   );
 }
@@ -307,6 +312,50 @@ export function EventsByDay({ events, onDeadline }: { events: CalendarEvent[]; o
           )}
         </div>
       ))}
+    </>
+  );
+}
+
+// --- текст документов и поиск ---
+
+// «Стр. 3», «Слайд 7», «Лист «Итоги»», «Глава 2, часть 3»
+export function locatorLabel(loc: Locator | null | undefined): string {
+  if (!loc) return "";
+  const parts: string[] = [];
+  if (loc.page) parts.push(`Стр. ${loc.page}`);
+  if (loc.slide) parts.push(`Слайд ${loc.slide}`);
+  if (loc.sheet) parts.push(`Лист «${loc.sheet}»`);
+  if (loc.chapter) parts.push(`Глава ${loc.chapter}`);
+  if (loc.part && loc.part > 1) parts.push(`часть ${loc.part}`);
+  return parts.join(", ");
+}
+
+// Якорь куска на странице документа: #page-3, #slide-7, #part-c2-1 (только из locator: им же ссылается поиск)
+export const locatorAnchor = (loc: Locator | null | undefined) =>
+  loc?.page
+    ? `page-${loc.page}`
+    : loc?.slide
+      ? `slide-${loc.slide}`
+      : `part-${loc?.chapter ?? ""}-${encodeURIComponent(loc?.sheet ?? "")}-${loc?.part ?? 1}`;
+
+// Фрагмент из поиска: сервер отмечает найденное символами \u0002 … \u0003
+export function Snippet({ text }: { text: string }) {
+  const parts = text.split(/(\u0002[^\u0003]*\u0003)/);
+  return (
+    <span className="snippet">
+      {parts.map((p, i) => (p.startsWith("\u0002") ? <mark key={i}>{p.slice(1, -1)}</mark> : <span key={i}>{p}</span>))}
+    </span>
+  );
+}
+
+// Подсветка слов запроса в полном тексте документа
+export function Highlighted({ text, terms }: { text: string; terms: string[] }) {
+  if (!terms.length) return <>{text}</>;
+  const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const re = new RegExp(`(${escaped.join("|")})`, "gi");
+  return (
+    <>
+      {text.split(re).map((p, i) => (i % 2 ? <mark key={i}>{p}</mark> : <span key={i}>{p}</span>))}
     </>
   );
 }

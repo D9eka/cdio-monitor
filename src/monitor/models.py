@@ -24,6 +24,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -393,3 +394,13 @@ class Digest(Base):
     period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     content: Mapped[str] = mapped_column(Text)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+def _create_search_index(target, connection, **kw) -> None:
+    # Индекс поиска появляется вместе с таблицей chunks и при create_all (тесты), и в миграции 0008
+    from monitor.search_index import create_index
+
+    create_index(connection)
+
+
+event.listen(Chunk.__table__, "after_create", _create_search_index)
