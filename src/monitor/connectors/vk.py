@@ -266,7 +266,8 @@ def check_token(token: str, http: httpx.Client | None = None) -> str | None:
         if own:
             http.close()
     err = data.get("error")
-    if err:
+    # Отказываем только при неверном ключе: другие ошибки (метод недоступен ключу VK ID) значат, что ключ ВК узнал
+    if err and err.get("error_code") in AUTH_ERRORS:
         return f"ВК не принял ключ: {err.get('error_msg', err.get('error_code'))}"
     return None
 

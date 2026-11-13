@@ -155,3 +155,9 @@ def test_check_token_rejects_pasted_text_and_bad_key():
         assert "не принял" in vk.check_token("abc123", http)
     with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"response": {"type": "group"}}))) as http:
         assert vk.check_token("abc123", http) is None
+
+
+def test_check_token_accepts_key_when_method_unavailable():
+    unavailable = httpx.Response(200, json={"error": {"error_code": 1051, "error_msg": "Method is not available for this profile type"}})
+    with httpx.Client(transport=httpx.MockTransport(lambda r: unavailable)) as http:
+        assert vk.check_token("abc123", http) is None
