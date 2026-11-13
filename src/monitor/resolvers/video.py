@@ -158,6 +158,7 @@ async def describe(sync: ArtifactSync, src: HttpSource, info: dict, url: str, or
         picked = pick_subtitles(info)
         if picked:
             sub_url, ext, auto = picked
+            sync.checkpoint()  # субтитры — ещё один запрос в сеть
             try:
                 raw = await src.get_text(sub_url)
             except Forbidden:

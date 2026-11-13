@@ -136,7 +136,18 @@ class ArtifactSync:
     def folder(self, rf: RemoteFile, origin: Origin, parent: Artifact | None = None) -> Artifact:
         art, _ = self._locate(rf, origin, parent)
         art.status = "stored"
+        self.checkpoint()  # дальше обычно сеть: список файлов папки
         return art
+
+    def checkpoint(self) -> None:
+        """Сохранить сделанное перед долгой сетевой операцией.
+
+        Открытая запись держит SQLite: пока качается файл, ни сайт, ни другие задачи не могут писать
+        («database is locked»). Сохранённый документ без содержимого остаётся pending и докачается
+        при следующем прогоне, так что потерять тут нечего.
+        """
+        if self.session.in_transaction():
+            self.session.commit()
 
     async def bundle(
         self,
@@ -207,31 +218,39 @@ class ArtifactSync:
     async def file(
         self, rf: RemoteFile, origin: Origin, download: Download, parent: Artifact | None = None
     ) -> Artifact:
-        art, created = self._locate(rf, origin, parent)
+        # Сначала решаем, нужно ли качать, и качаем, а уже потом пишем документ в базу:
+        # так во время скачивания база свободна, а при ошибке не остаётся пустого документа
+        known = self.session.scalar(select(Artifact).where(Artifact.external_key == rf.external_key))
         fingerprint = rf.fingerprint
-        changed = not created and fingerprint != (art.meta_json or {}).get("fingerprint")
+        changed = known is not None and fingerprint != (known.meta_json or {}).get("fingerprint")
+        needed = known is None or changed or known.status in ("pending", "failed", "too_large")
+
+        blob, error = None, None
+        too_large = needed and rf.size is not None and rf.size > self.max_bytes
+        if needed and not too_large:
+            blob = self._blob_by_sha(rf.sha256) if rf.sha256 else None
+            if blob is None:
+                try:
+                    blob = await self._download(download, rf.mime)
+                except Exception as exc:
+                    log.warning("Не удалось скачать %s: %s", rf.title, exc)
+                    error = exc
+
+        art, _ = self._locate(rf, origin, parent)
         self._meta(art, fingerprint=fingerprint)
-
-        if not (created or changed or art.status in ("pending", "failed", "too_large")):
+        if not needed:
             return art
-
-        if rf.size is not None and rf.size > self.max_bytes:
+        if too_large:
             if changed:
                 self._event(art, "updated", too_large=True)
             art.status = "too_large"
             self.stats.statuses["too_large"] += 1
             return art
-
-        blob = self._blob_by_sha(rf.sha256) if rf.sha256 else None
-        if blob is None:
-            try:
-                blob = await self._download(download, rf.mime)
-            except Exception as exc:
-                log.warning("Не удалось скачать %s: %s", rf.title, exc)
-                art.status = "failed"
-                self._meta(art, error=f"{type(exc).__name__}: {exc}")
-                self.stats.statuses["failed"] += 1
-                return art
+        if error is not None:
+            art.status = "failed"
+            self._meta(art, error=f"{type(error).__name__}: {error}")
+            self.stats.statuses["failed"] += 1
+            return art
 
         if art.blob_id == blob.id and art.status == "stored":
             return art  # отпечаток изменился, а байты те же
@@ -330,6 +349,7 @@ class ArtifactSync:
     async def _download(self, download: Download, mime: str | None) -> Blob:
         self.settings.tmp_dir.mkdir(parents=True, exist_ok=True)
         tmp = self.settings.tmp_dir / f"dl-{uuid.uuid4().hex}"
+        self.checkpoint()
         try:
             await download(tmp)
             size = tmp.stat().st_size
