@@ -9,6 +9,7 @@ function AccessAction({ a, onDone }: { a: Access; onDone: () => void }) {
   const [login, setLogin] = useState(a.login);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [appId, setAppId] = useState(a.app_id ?? "");
   // Пока окно входа открыто, раз в 2 секунды смотрим, чем кончилось
   useEffect(() => {
     if (login.status !== "running") return;
@@ -46,19 +47,23 @@ function AccessAction({ a, onDone }: { a: Access; onDone: () => void }) {
   if (a.method === "command") return <code className="small">monitor login</code>;
   return (
     <span className="inline-form">
+      {a.method === "vk_login" && (
+        <input placeholder="ID приложения ВК" value={appId} onChange={(e) => setAppId(e.target.value)} inputMode="numeric" />
+      )}
       <button
         className="primary"
         disabled={login.status === "running"}
         onClick={async () => {
           setError(null);
           try {
+            if (a.method === "vk_login") await api.setVkApp(appId);
             setLogin(await api.login(a.kind));
           } catch (err) {
             setError((err as Error).message);
           }
         }}
       >
-        {login.status === "running" ? "Окно входа открыто…" : "Войти"}
+        {login.status === "running" ? "Окно входа открыто…" : a.method === "vk_login" ? "Войти через ВК" : "Войти"}
       </button>
       {login.status === "failed" && <span className="error small">{login.error}</span>}
       {error && <span className="error small">{error}</span>}
@@ -84,9 +89,9 @@ export function AccessBlock({ onChange }: { onChange?: () => void }) {
         <div key={a.kind} className="access-row">
           <strong>{a.title}</strong>
           <span className={`small st-${a.state === "ok" ? "ok" : "error"}`}>{STATE[a.state]}</span>
-          {a.state === "ok" && a.method === "token" ? (
+          {a.state === "ok" && (a.method === "token" || a.method === "vk_login") ? (
             <details className="small">
-              <summary>заменить ключ</summary>
+              <summary>{a.method === "token" ? "заменить ключ" : "войти заново"}</summary>
               <AccessAction a={a} onDone={done} />
             </details>
           ) : a.state !== "ok" ? (

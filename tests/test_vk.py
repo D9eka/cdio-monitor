@@ -177,3 +177,37 @@ def test_wall_closed_for_service_key_keeps_videos(session):
     status, (items, cursor) = fetch(session, src, httpx.MockTransport(handler))
     assert status == Status.OK and [i.external_id for i in items] == ["video-123_456", "video-123_457"]
     assert "expired" in cursor["wall_closed"]
+
+
+def test_vk_id_pkce_and_token_refresh(session, tmp_path):
+    import base64
+    import hashlib
+    import json as _json
+    import time
+
+    from cryptography.fernet import Fernet
+
+    from monitor.connectors import vk_auth
+
+    verifier, challenge = vk_auth.pkce()
+    assert challenge == base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    url = vk_auth.authorize_url("54000000", "http://localhost", challenge, "st")
+    assert "client_id=54000000" in url and "code_challenge_method=S256" in url and "scope=wall+video+groups" in url
+
+    settings = Settings(_env_file=None, secret_key=Fernet.generate_key().decode(), data_dir=tmp_path)
+    ensure_owner(session, None)
+    vk_auth.save_app(session, settings, "54000000")
+    vk_auth._put(session, settings, vk_auth.USER, _json.dumps(
+        {"access_token": "old", "refresh_token": "r1", "expires_at": time.time() - 10, "device_id": "d"}))
+    sent = {}
+
+    def handler(request):
+        sent.update(parse_qs(request.content.decode()))
+        return httpx.Response(200, json={"access_token": "new", "refresh_token": "r2", "expires_in": 3600, "user_id": 7})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        assert vk_auth.user_token(session, settings, http) == "new"
+    assert sent["grant_type"] == ["refresh_token"] and sent["refresh_token"] == ["r1"] and sent["device_id"] == ["d"]
+    saved = _json.loads(vk_auth._get(session, settings, vk_auth.USER))
+    assert saved["refresh_token"] == "r2"  # одноразовый: новый сохранён
+    assert vk_auth.user_token(session, settings) == "new"  # свежий, без запроса

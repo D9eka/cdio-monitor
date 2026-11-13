@@ -282,7 +282,14 @@ def check_token(token: str, http: httpx.Client | None = None) -> str | None:
     return None
 
 
-def vk_token(session: Session | None, settings: Settings) -> str | None:
+def vk_token(session: Session | None, settings: Settings, user: bool = True) -> str | None:
+    """Ключ для API ВК: после «Войти через ВК» — ключ пользователя (он читает и стену), иначе сервисный."""
+    if session is not None and settings.secret_key and user:
+        from monitor.connectors.vk_auth import user_token
+
+        token = user_token(session, settings)
+        if token:
+            return token
     if session is not None and settings.secret_key:
         from monitor.secrets import get_secret
         from monitor.sources_config import ensure_owner

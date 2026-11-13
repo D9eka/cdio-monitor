@@ -278,12 +278,30 @@ def access_vk(body: TokenBody, request: Request, session: Session = Depends(get_
     return {"ok": True}
 
 
+class AppBody(BaseModel):
+    app_id: str
+    redirect_uri: str | None = None
+
+
+@router.put("/access/vk_user/app")
+def access_vk_app(body: AppBody, session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict:
+    """ID приложения ВК для «Войти через ВК»."""
+    from monitor.connectors.vk_auth import save_app
+
+    try:
+        save_app(session, settings, body.app_id, body.redirect_uri)
+    except (SecretsError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    session.commit()
+    return {"ok": True}
+
+
 @router.post("/access/{kind}/login")
 def access_login(kind: str, request: Request, settings: Settings = Depends(get_settings)) -> dict:
-    if kind not in ("elearn", "lk", "kontur"):
+    if kind not in ("elearn", "lk", "kontur", "vk_user"):
         raise HTTPException(400, "С сайта так не войти")
     autosync = getattr(request.app.state, "autosync", None)
-    jobs = {"elearn": "sources", "lk": "schedule", "kontur": None}
+    jobs = {"elearn": "sources", "lk": "schedule", "kontur": None, "vk_user": "sources"}
 
     def done(k: str) -> None:
         if autosync is not None and jobs[k]:

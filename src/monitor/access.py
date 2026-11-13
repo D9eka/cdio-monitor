@@ -42,7 +42,7 @@ class Logins:
 LOGINS = Logins()
 
 TITLES = {"elearn": "eLearn", "lk": "ЛК УрФУ (расписание)", "kontur": "Контур.Толк (расшифровки)",
-          "vk": "ВКонтакте", "telegram": "Telegram"}
+          "vk": "ВКонтакте: сервисный ключ (видео)", "vk_user": "ВКонтакте: вход (посты со стены)", "telegram": "Telegram"}
 
 
 def _sources(session: Session, type_: str) -> list[Source]:
@@ -89,9 +89,22 @@ def status(session: Session, settings: Settings) -> list[dict]:
     from monitor.connectors.vk import vk_token
 
     vk = _sources(session, "vk")
-    token = vk_token(session, settings)
+    token = vk_token(session, settings, user=False)
     add("vk", "expired" if any(s.last_status == "auth_expired" for s in vk) else "ok" if token else "missing", "token",
         "Сервисный ключ: id.vk.com → «Мои приложения» → создать (Web) → «Сервисный ключ доступа»", needed=bool(vk))
+    from monitor.connectors.vk_auth import app_settings, user_token
+
+    try:
+        app = app_settings(session, settings)
+    except SecretsError:
+        app = {}
+    wall_closed = any((s.cursor or {}).get("wall_closed") for s in vk)
+    signed_in = bool(user_token(session, settings)) if app.get("app_id") else False
+    add("vk_user", "ok" if signed_in else "expired" if app.get("app_id") else "missing", "vk_login",
+        "ВК отдаёт стену групп только после входа. Нужен ID приложения со страницы приложения ВК; "
+        "в приложении в «Доступах» включите «Стена» и «Видео», доверенный адрес — http://localhost",
+        needed=wall_closed)
+    out[-1]["app_id"] = app.get("app_id")
 
     tg = _sources(session, "telegram")
     if tg and settings.tg_api_id:
@@ -177,6 +190,14 @@ async def _login(kind: str, settings: Settings, factory: sessionmaker[Session]) 
         with factory() as session:
             put_secret(session, settings, ensure_owner(session, settings.owner_tg_id).id, COOKIES_KIND, LK_URL, cookies)
             _clear_expired(session, "lk")
+            session.commit()
+    elif kind == "vk_user":
+        from monitor.connectors.vk_auth import login
+
+        await login(factory, settings)
+        with factory() as session:
+            for s in session.scalars(select(Source).where(Source.type == "vk")):
+                s.cursor = {k: v for k, v in (s.cursor or {}).items() if k != "wall_closed"}
             session.commit()
     elif kind == "kontur":
         from monitor.transcribe.kontur import login, tolk_recordings

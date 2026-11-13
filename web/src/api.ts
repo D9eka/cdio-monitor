@@ -235,10 +235,11 @@ export type SourceType = {
 };
 
 export type Access = {
-  kind: "elearn" | "lk" | "kontur" | "vk" | "telegram";
+  kind: "elearn" | "lk" | "kontur" | "vk" | "vk_user" | "telegram";
   title: string;
   state: "ok" | "expired" | "missing";
-  method: "browser" | "token" | "command";
+  method: "browser" | "token" | "command" | "vk_login";
+  app_id?: string | null; // vk_user: ID приложения ВК
   note: string | null;
   needed: boolean; // есть источники, которым этот доступ нужен
   login: { status: "idle" | "running" | "done" | "failed"; error: string | null };
@@ -329,6 +330,8 @@ export const api = {
   },
   access: () => request<Access[]>("/api/access"),
   login: (kind: string) => post<Access["login"]>(`/api/access/${kind}/login`),
+  setVkApp: (app_id: string) =>
+    request(`/api/access/vk_user/app`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ app_id }) }),
   setVkToken: (token: string) => request(`/api/access/vk`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) }),
   post: (id: number) => request<Post>(`/api/items/${id}`),
   folder: (id: number) => request<Folder>(`/api/folders/${id}`),
