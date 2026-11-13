@@ -92,3 +92,17 @@ def test_index_follows_chunks(db):
     assert len(search(session, "временный")) == 1
     session.execute(delete(Chunk).where(Chunk.artifact_id == art.id))
     assert search(session, "временный") == []
+
+
+def test_topic_messages_are_separate_but_versions_are_one(db):
+    session, chat = db
+    now = datetime.now(UTC)
+    save_items(session, chat, [
+        RawItem("1", now - timedelta(days=2), text="Эссе: тема А", thread_id="24"),  # одна тема форума
+        RawItem("2", now - timedelta(days=1), text="Эссе: тема Б", thread_id="24"),
+        RawItem("3", now - timedelta(hours=2), text="Задание: эссе до пятницы", revision_key="mod:5"),
+        RawItem("4", now, text="Задание: эссе до понедельника", revision_key="mod:5"),  # правка задания
+    ])
+    index_items(session)
+    texts = sorted(h.title for h in search(session, "эссе"))
+    assert texts == ["Задание: эссе до понедельника", "Эссе: тема А", "Эссе: тема Б"]

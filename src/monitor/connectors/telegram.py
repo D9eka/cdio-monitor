@@ -91,6 +91,7 @@ def message_to_raw(msg: Any, chat: Any, chat_id: int) -> RawItem:
         url=message_url(chat, msg.id),
         reply_to_external_id=str(reply_id) if reply_id else None,
         thread_id=str(thread_id) if thread_id else None,
+        edited_at=_utc(msg.edit_date) if getattr(msg, "edit_date", None) else None,
         attachments=attachments,
         extra_urls=_entity_urls(msg),
         raw=_raw(msg),

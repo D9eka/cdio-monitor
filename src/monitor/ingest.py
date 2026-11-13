@@ -44,6 +44,8 @@ def save_items(session: Session, source: Source, raw_items: list[RawItem]) -> In
             source_id=source.id,
             course_id=course_for(raw.thread_id),
             thread_id=raw.thread_id,
+            revision_key=raw.revision_key,
+            edited_at=raw.edited_at,
             external_id=raw.external_id,
             author=raw.author,
             author_id=raw.author_id,

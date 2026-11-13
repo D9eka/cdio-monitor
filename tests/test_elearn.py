@@ -277,6 +277,7 @@ def test_edited_assignment_is_new_version_in_same_thread(factory, settings, mood
     with factory() as s:
         versions = list(s.scalars(select(Item).where(Item.thread_id == "mod:12")))
     assert len(versions) == 2
+    assert {v.revision_key for v in versions} == {"mod:12"}  # версии одного задания связаны одним ключом
 
 
 def test_deadlines_through_common_contract(factory, settings, moodle):

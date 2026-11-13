@@ -19,7 +19,9 @@ export default function App() {
   return (
     <div className="app">
       <header className="top">
-        <span className="brand">Монитор</span>
+        <Link to="/" className="brand">
+          Монитор
+        </Link>
         <nav>
           {NAV.map((n) => (
             <NavLink key={n.to} to={n.to} end={n.to === "/"}>

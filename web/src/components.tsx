@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, eventTime, fileUrl, type ArtifactInfo, type CalendarEvent, type Deadline, type Item, type Locator, type Pair } from "./api";
 import { UpdateCard } from "./cards";
+import { OriginButton, RevisionHistory } from "./origin";
 import { dateTime, dayKey, dayLabel, duration, isoToLocalInput, localInputToIso, relative, size, time } from "./format";
 
 // Загрузка данных страницы: состояние, ошибка, перезагрузка после правок
@@ -124,9 +125,14 @@ export function PairRow({ pair, editable, onChange }: { pair: Pair; editable?: b
   );
 }
 
+// «1 раз», «2 раза», «5 раз»
+const times = (n: number) => `${n} ${n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "раза" : "раз"}`;
+
 // Сообщение, задание или объявление
 export function ItemCard({ item, showCourse }: { item: Item; showCourse?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const changed = (item.revisions ?? 1) > 1;
   // Файлы прикреплены ниже: строка «Файлы: a.pdf, b.pdf» в тексте их только повторяет
   const full = item.files.length ? item.text.replace(/^Файлы: .*$\n?/m, "").trimEnd() : item.text;
   const long = full.length > 400;
@@ -145,7 +151,19 @@ export function ItemCard({ item, showCourse }: { item: Item; showCourse?: boolea
             открыть
           </a>
         )}
+        {changed && (
+          <button className="badge badge-updated badge-btn" onClick={() => setShowHistory(!showHistory)}>
+            изменено {times(item.revisions! - 1)} · {showHistory ? "скрыть" : "что изменилось"}
+          </button>
+        )}
+        {item.edited_at && !changed && (
+          <span className="muted small" title="Telegram в экспорте отдаёт только последний текст, прежний неизвестен">
+            отредактировано {dateTime(item.edited_at)}
+          </span>
+        )}
+        <OriginButton kind="item" id={item.id} />
       </div>
+      {showHistory && <RevisionHistory id={item.id} />}
       <div className="card-text">{text || <span className="muted">без текста</span>}</div>
       {long && (
         <button className="link" onClick={() => setOpen(!open)}>
@@ -195,6 +213,7 @@ export function FileRow({ file }: { file: ArtifactInfo }) {
           текст
         </Link>
       )}
+      <OriginButton kind="artifact" id={file.id} />
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, type CourseSummary, type SearchHit } from "../api";
 import { CourseTag, Loading, Snippet, locatorAnchor, locatorLabel } from "../components";
+import { OriginButton } from "../origin";
 import { clock, dateTime } from "../format";
 
 const TYPE: Record<SearchHit["type"], string> = { document: "📄", slide: "🎬", transcript: "🎙", item: "💬" };
@@ -96,6 +97,7 @@ function ResultCard({ hit, q }: { hit: SearchHit; q: string }) {
         <span>{TYPE[hit.type]}</span>
         <strong>{title}</strong>
         {hit.course && <CourseTag course={hit.course} />}
+        <OriginButton kind={hit.type === "item" ? "item" : "artifact"} id={hit.id} />
       </div>
       {where.length > 0 && <div className="muted small">{where.join(" · ")}</div>}
       <div className="search-snippet">

@@ -9,8 +9,8 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy.orm import Session, aliased
 
 from monitor.api.deps import current_user, get_session
 from monitor.artifacts import is_recording, recording_info, recording_videos
@@ -53,6 +53,7 @@ def _item(i: Item, sources: dict[int, Source], courses: dict[int, Course], files
         "url": i.url,
         "created_at": _aware(i.created_at),
         "links": [{"url": link.url, "kind": link.kind, "status": link.status} for link in i.links],
+        "edited_at": _aware(i.edited_at),
         "files": [_artifact(a) for a in files],
     }
 
@@ -192,12 +193,28 @@ def course_status(course_id: int, body: StatusBody, session: Session = Depends(g
 
 @router.get("/courses/{course_id}/feed")
 def course_feed(course_id: int, offset: int = 0, limit: int = 30, session: Session = Depends(get_session)) -> dict:
+    """Лента курса: у поста, который правили, только последняя версия, с числом версий."""
     sources, courses = _maps(session)
-    query = select(Item).where(Item.course_id == course_id)
+    newer = aliased(Item)
+    has_newer = exists().where(newer.source_id == Item.source_id, newer.revision_key == Item.revision_key,
+                               or_(newer.created_at > Item.created_at,
+                                   and_(newer.created_at == Item.created_at, newer.id > Item.id)))
+    query = select(Item).where(Item.course_id == course_id, or_(Item.revision_key.is_(None), ~has_newer))
     total = session.scalar(select(func.count()).select_from(query.subquery()))
     rows = list(session.scalars(query.order_by(Item.created_at.desc()).offset(offset).limit(min(limit, 100))))
     files = _attachments(session, [i.id for i in rows])
-    return {"total": total, "items": [_item(i, sources, courses, files.get(i.id, [])) for i in rows]}
+    counts = _revision_counts(session, rows)
+    return {"total": total, "items": [{**_item(i, sources, courses, files.get(i.id, [])),
+                                       "revisions": counts.get((i.source_id, i.revision_key), 1)} for i in rows]}
+
+
+def _revision_counts(session: Session, items: list[Item]) -> dict[tuple, int]:
+    keys = {i.revision_key for i in items if i.revision_key}
+    if not keys:
+        return {}
+    return {(source_id, key): n for source_id, key, n in session.execute(
+        select(Item.source_id, Item.revision_key, func.count()).where(Item.revision_key.in_(keys))
+        .group_by(Item.source_id, Item.revision_key))}
 
 
 @router.get("/courses/{course_id}/materials")

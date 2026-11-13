@@ -84,7 +84,8 @@ def search(session: Session, q: str, course_id: int | None = None, limit: int = 
             item = session.get(Item, item_id)
             if item is None or course_id is not None and item.course_id != course_id:
                 continue
-            key = ("thread", item.source_id, item.thread_id) if item.thread_id else ("item", item.id)
+            # Версии одного поста (задание правили) — одна группа; темы чата тут ни при чём
+            key = ("revision", item.source_id, item.revision_key) if item.revision_key else ("item", item.id)
             hit = groups.get(key)
             if hit is None:
                 groups[key] = _item_hit(session, item, courses, snip, rank)

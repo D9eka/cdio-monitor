@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { fileUrl, type Card, type CourseRef, type DigestDay } from "./api";
 import { CourseTag } from "./components";
+import { OriginButton } from "./origin";
 import { dateTime, day, duration, time } from "./format";
 
 const ICON: Record<Card["kind"], string> = {
@@ -74,7 +75,8 @@ export function UpdateCard({ card, showCourse = true, showDay = false }: { card:
               <div key={f.id} className="small">
                 <a href={fileUrl(f.id)} target="_blank" rel="noreferrer">
                   {f.title}
-                </a>
+                </a>{" "}
+                <OriginButton kind="artifact" id={f.id} />
               </div>
             ))}
           {card.files.length > 1 && (

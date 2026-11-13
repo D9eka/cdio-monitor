@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { api, fileUrl } from "../api";
 import { CourseTag, Highlighted, Loading, locatorAnchor, locatorLabel, useLoad } from "../components";
+import { OriginButton } from "../origin";
 import { size } from "../format";
 
 const STATUS: Record<string, string> = {
@@ -33,6 +34,7 @@ export default function DocumentPage() {
         <CourseTag course={data.course} />
         {data.folder && <span>{data.folder}</span>}
         <span>{size(data.size)}</span>
+        <OriginButton kind="artifact" id={data.id} />
         {data.downloadable && (
           <>
             <a href={fileUrl(data.id)} target="_blank" rel="noreferrer">

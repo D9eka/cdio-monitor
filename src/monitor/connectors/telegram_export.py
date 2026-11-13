@@ -203,6 +203,7 @@ def export_message_to_raw(
         url=f"https://t.me/c/{chat_id}/{m['id']}" if chat_type in _CHANNEL_TYPES else None,
         reply_to_external_id=str(reply_id) if reply_id else None,
         thread_id=str(thread_id) if thread_id else None,
+        edited_at=datetime.fromtimestamp(int(m["edited_unixtime"]), UTC) if m.get("edited_unixtime") else None,
         attachments=_attachments(m, api_chat_id(chat_id, chat_type)),
         extra_urls=extra_urls,
         raw={"export": m},

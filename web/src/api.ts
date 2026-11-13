@@ -13,6 +13,8 @@ export type Item = {
   created_at: string;
   links: { url: string; kind: string; status: string }[];
   files: ArtifactInfo[];
+  edited_at: string | null;
+  revisions?: number; // версий поста; больше 1 — его правили
 };
 
 export type ArtifactInfo = {
@@ -198,6 +200,9 @@ export const api = {
   sources: () => request<SourcesStatus>("/api/sources"),
   syncStatus: () => request<{ enabled: boolean; jobs: SyncJob[] }>("/api/sync"),
   syncNow: () => post<{ ok: boolean }>("/api/sync"),
+  itemHistory: (id: number) => request<ItemHistory>(`/api/items/${id}/history`),
+  itemOrigin: (id: number) => request<ItemOrigin>(`/api/items/${id}/origin`),
+  artifactOrigin: (id: number) => request<ArtifactOrigin>(`/api/artifacts/${id}/origin`),
   document: (id: number) => request<DocumentText>(`/api/documents/${id}`),
   search: (q: string, courseId?: number) =>
     request<{ q: string; results: SearchHit[] }>(`/api/search?q=${encodeURIComponent(q)}${courseId ? `&course_id=${courseId}` : ""}`),
@@ -247,4 +252,38 @@ export type Transcript = {
   error: string | null;
   markers: { t: number; word: string; text: string }[];
   segments: { t: number; end: number | null; text: string }[];
+};
+
+export type Change = { kind: "changed" | "added" | "removed"; before: string | null; after: string | null; label: string | null };
+
+export type ItemHistory = {
+  edited_at: string | null;
+  versions: { id: number; created_at: string; text: string; changes: Change[]; summary: string | null }[];
+};
+
+export type ItemBrief = { id: number; author: string | null; created_at: string; url: string | null; text: string };
+
+export type SourceRef = { id: number; type: string; name: string };
+
+export type ItemOrigin = ItemBrief & {
+  source: SourceRef | null;
+  thread_id: string | null;
+  course: { id: number; name: string; short: string } | null;
+  why_course: string;
+  fetched_at: string;
+  edited_at: string | null;
+  imported: boolean;
+  reply_to: (ItemBrief & { missing?: undefined }) | { missing: true } | null;
+  links: { url: string; kind: string; status: string; error: string | null; files: number }[];
+};
+
+export type ArtifactOrigin = {
+  id: number;
+  title: string | null;
+  places: { source: SourceRef | null; seen_at: string; item: ItemBrief | null; link: { url: string; kind: string } | null }[];
+  path: { id: number; title: string | null; kind: string; recording: boolean }[];
+  copies: { id: number; title: string | null; removed: boolean; course: { id: number; short: string } | null }[];
+  history: { kind: string; at: string; details: Record<string, unknown> }[];
+  external_url: string | null;
+  removed_at: string | null;
 };

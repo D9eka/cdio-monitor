@@ -159,6 +159,10 @@ class Item(Base):
     reply_to_external_id: Mapped[str | None] = mapped_column(String(255))
     # Тема (ветка) внутри источника: id темы форума Telegram; пусто — общая лента
     thread_id: Mapped[str | None] = mapped_column(String(255), index=True)
+    # Версии одного поста (задание eLearn, которое правили): у всех один ключ. Отдельно от темы thread_id
+    revision_key: Mapped[str | None] = mapped_column(String(255), index=True)
+    # Когда источник отметил правку на месте (Telegram), если прежний текст не сохранился
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     raw_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     hash: Mapped[str | None] = mapped_column(String(64), index=True)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

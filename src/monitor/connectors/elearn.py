@@ -71,6 +71,9 @@ class ElearnConnector:
         items += self._labels_and_sections(contents)
         # Список модулей курса: по нему резолвер ссылок понимает, что модуль из этого курса
         modules = sorted({int(m["id"]) for s in contents for m in s.get("modules") or []})
+        for item in items:
+            # Элемент курса правят на месте; каждая правка — новая запись, а версии связывает этот ключ
+            item.revision_key = item.thread_id
         return items, {"synced_at": datetime.now(UTC).isoformat(), "modules": modules}
 
     async def contents(self) -> list[dict]:
