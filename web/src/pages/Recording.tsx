@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { api, fileUrl, type Transcript } from "../api";
+import { api, fileUrl, type Recording, type Transcript } from "../api";
 import { CourseTag, Highlighted, Loading, useLoad } from "../components";
 import { OriginButton, OriginalLink } from "../origin";
 import { clock, day, duration } from "../format";
@@ -46,9 +46,12 @@ export default function RecordingPage() {
           }}
           onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)}
         />
+      ) : data.external ? (
+        <ExternalVideo data={data} />
       ) : (
         <p className="muted">Видео не скачано.</p>
       )}
+      {data.external && <ExternalInfo data={data} />}
       {data.videos.length > 1 && (
         <div className="tabs">
           {data.videos.map((v, i) => (
@@ -129,6 +132,12 @@ function TranscriptPanel({ transcript, now, seek }: { transcript: Transcript | n
   const shown = segments.map((s, i) => ({ ...s, i })).filter((s) => !needle || s.text.toLowerCase().includes(needle));
   return (
     <div className="transcript">
+      {transcript.source === "site_subtitles" && (
+        <div className="banner-warn small">
+          Это {transcript.model}: их сделал сайт, мы их не проверяли. Когда сохраните копию видео, их заменит наша
+          расшифровка Whisper.
+        </div>
+      )}
       {transcript.markers.length > 0 && (
         <div className="markers">
           <span className="muted small">Возможно, задание:</span>
@@ -145,7 +154,7 @@ function TranscriptPanel({ transcript, now, seek }: { transcript: Transcript | n
           <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> следить за видео
         </label>
         <span className="muted small">
-          {transcript.source === "kontur" ? "расшифровка Контура" : transcript.model}
+          {transcript.source === "kontur" ? "расшифровка Контура" : transcript.source === "whisper" ? `расшифровано нами (${transcript.model})` : transcript.model}
         </span>
       </div>
       <div className="transcript-text" ref={box}>
@@ -157,6 +166,80 @@ function TranscriptPanel({ transcript, now, seek }: { transcript: Transcript | n
           </p>
         ))}
       </div>
+    </div>
+  );
+}
+
+const SAVE_STATUS: Record<string, string> = {
+  queued: "в очереди на скачивание",
+  saving: "качается…",
+  done: "копия сохранена",
+  failed: "не удалось скачать",
+};
+
+// Видео по ссылке, копии которого ещё нет: превью и кнопка «Сохранить копию видео»
+function ExternalVideo({ data }: { data: Recording }) {
+  const [save, setSave] = useState(data.save);
+  const [busy, setBusy] = useState(false);
+  const status = save?.status;
+  // Пока качается, раз в 5 секунд смотрим, не готово ли
+  useEffect(() => {
+    if (status !== "queued" && status !== "saving") return;
+    const timer = setInterval(async () => {
+      const fresh = await api.recording(data.id);
+      setSave(fresh.save);
+      if (fresh.save?.status === "done") window.location.reload();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [status, data.id]);
+  return (
+    <div className="ext-video">
+      {data.thumbnail_id ? <img src={fileUrl(data.thumbnail_id)} alt="превью" /> : <div className="ext-video-empty">▶</div>}
+      <div className="ext-video-actions">
+        <button
+          className="button-link primary"
+          disabled={busy || status === "queued" || status === "saving"}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              setSave((await api.saveVideo(data.id)).save);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Сохранить копию видео
+        </button>
+        {status && <span className={status === "failed" ? "error small" : "muted small"}>{SAVE_STATUS[status] ?? status}</span>}
+        {save?.error && <span className="error small">{save.error}</span>}
+        <span className="muted small">Пока копии нет, смотреть можно в оригинале.</span>
+      </div>
+    </div>
+  );
+}
+
+// Откуда видео: сайт, автор, дата публикации и описание
+function ExternalInfo({ data }: { data: Recording }) {
+  const [open, setOpen] = useState(false);
+  const ext = data.external!;
+  const long = ext.description.length > 300;
+  return (
+    <div className="ext-info small">
+      <div className="muted">
+        {ext.site}
+        {ext.uploader && ` · ${ext.uploader}`}
+        {ext.published && ` · опубликовано ${day(ext.published)}`}
+      </div>
+      {ext.description && (
+        <div className="card-text">
+          {open || !long ? ext.description : ext.description.slice(0, 300) + "…"}
+          {long && (
+            <button className="link" onClick={() => setOpen(!open)}>
+              {open ? " свернуть" : " показать полностью"}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

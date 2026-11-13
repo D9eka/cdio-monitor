@@ -138,12 +138,16 @@ def pending(session: Session, since: datetime | None = None, external: bool = Fa
         if info is None:
             continue
         start = info.get("start")
-        if since is not None and (not start or datetime.fromisoformat(start) < since):
+        # Видео по ссылке без даты пары: его расшифровываем, когда скачана копия (по просьбе), а не по свежести
+        linked_video = "external_video" in (folder.meta_json or {})
+        if since is not None and not linked_video and (not start or datetime.fromisoformat(start) < since):
             continue
         if not external and (folder.meta_json or {}).get("transcription_url"):
             continue
         done = transcript_of(folder)
         video = main_video(session, folder)
+        if linked_video and video is None:
+            continue  # копии ещё нет; субтитры сайта уже лежат как временная расшифровка
         sha = session.get(Blob, video.blob_id).sha256 if video else None
         fresh = done.get("version") == TRANSCRIBE_VERSION and done.get("sha") == sha and done.get("status") != "failed"
         if done.get("source") == "kontur" or fresh:

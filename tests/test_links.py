@@ -61,3 +61,8 @@ def test_cyrillic_text_around_and_guillemets():
 def test_empty():
     assert extract_urls(None) == []
     assert extract_urls("") == []
+
+
+def test_breadcrumb_arrow_ends_url():
+    # «›» из хлебных крошек поисковика не часть адреса
+    assert extract_urls("mizgulin.beget.tech › https://mizgulin.beget.tech›2024/lab") == ["https://mizgulin.beget.tech"]

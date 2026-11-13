@@ -163,8 +163,12 @@ def resolve(
     kind: str = typer.Argument(..., metavar="KIND", help="Тип ссылок, например yadisk"),
     recheck: bool = typer.Option(False, "--recheck", help="Перепроверить уже раскрытые ссылки на обновления"),
     days: int = typer.Option(0, "--days", help="Только ссылки из сообщений за столько дней; 0 — все"),
+    save: bool = typer.Option(False, "--save", help="Для video: ещё и скачать копии видео, которые попросили на сайте"),
 ) -> None:
-    """Раскрыть ссылки из сообщений: скачать файлы, распаковать архивы, найти обновления."""
+    """Раскрыть ссылки из сообщений: скачать файлы, распаковать архивы, найти обновления.
+
+    Типы: yadisk, elearn, bbb, tolk, video (сведения и субтитры), other (копии страниц и форм).
+    """
     from monitor.db import make_session_factory, upgrade_db
     from monitor.resolvers import resolve_links
 
@@ -177,10 +181,15 @@ def resolve(
     except KeyError as exc:
         _fail(str(exc.args[0]))
 
+    if save and kind == "video":
+        from monitor.resolvers.video import save_queued
+
+        counts = save_queued(make_session_factory(), settings)
+        typer.echo("Копии видео: " + (", ".join(f"{k} {v}" for k, v in counts.items()) or "очередь пуста"))
     if not report.links:
         typer.echo(f"Ссылок типа {kind} для обработки нет")
         return
-    names = {"resolved": "раскрыто", "no_access": "нет доступа", "failed": "ошибка"}
+    names = {"resolved": "раскрыто", "no_access": "нет доступа", "failed": "ошибка", "skipped": "нечего копировать"}
     typer.echo("Ссылки: " + ", ".join(f"{names.get(k, k)} {v}" for k, v in report.links.items()))
     events = {"added": "новых", "updated": "обновлено", "renamed": "переименовано",
               "removed": "удалено", "restored": "вернулось"}

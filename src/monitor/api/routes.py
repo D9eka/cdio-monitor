@@ -7,13 +7,13 @@ from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from monitor.api.deps import current_user, get_session
-from monitor.artifacts import is_recording, recording_info, recording_videos
+from monitor.artifacts import is_pair_recording, is_recording, recording_info, recording_videos
 from monitor.models import Artifact, ArtifactSource, Chunk, Course, Event, EventOverride, Item, Link, Source, User
 from monitor.pairs import Calendar, day_bounds, needs_login, today_block
 from monitor.schedule import BELLS, LOCAL_TZ, add_override, reevaluate
@@ -141,7 +141,7 @@ def courses_list(session: Session = Depends(get_session)) -> list[dict]:
     items = dict(session.execute(select(Item.course_id, func.count()).group_by(Item.course_id)).all())
     files = dict(session.execute(
         select(Artifact.course_id, func.count()).where(Artifact.kind != "folder").group_by(Artifact.course_id)).all())
-    recs = Counter(a.course_id for a in session.scalars(select(Artifact).where(Artifact.kind == "folder")) if is_recording(a))
+    recs = Counter(a.course_id for a in session.scalars(select(Artifact).where(Artifact.kind == "folder")) if is_pair_recording(a))
     pairs = dict(session.execute(
         select(Event.course_id, func.count()).where(Event.kind == "class", Event.starts_at >= datetime.now(UTC))
         .group_by(Event.course_id)).all())
@@ -162,9 +162,11 @@ def course_detail(course_id: int, session: Session = Depends(get_session), user:
     today_start, _ = day_bounds(now)
     # Назад — весь семестр: у прошедших пар записи и расшифровки; вперёд — 4 недели
     cal = Calendar(session, user, today_start - timedelta(days=PAST_DAYS), today_start + timedelta(days=29), course_id=course_id)
-    recordings = [a for a in session.scalars(
+    folders = [a for a in session.scalars(
         select(Artifact).where(Artifact.course_id == course_id, Artifact.kind == "folder").order_by(Artifact.modified_at.desc()))
         if is_recording(a)]
+    recordings = [a for a in folders if is_pair_recording(a)]
+    videos = [a for a in folders if not is_pair_recording(a)]  # видео по ссылкам из постов (YouTube, RuTube…)
     return {
         **_course(course),
         "teacher": course.teacher,
@@ -173,6 +175,7 @@ def course_detail(course_id: int, session: Session = Depends(get_session), user:
         "pairs": [cal.pair(r, now, details=True) for r in cal.pairs],
         "deadlines": [cal.deadline(r, now) for r in cal.deadlines],
         "recordings": [_recording(a) for a in recordings],
+        "videos": [_recording(a) for a in videos],
     }
 
 
@@ -283,7 +286,30 @@ def recording(artifact_id: int, session: Session = Depends(get_session)) -> dict
         "transcript": _transcript(session, folder),
         "videos": [_artifact(v) for v in videos],
         "slides": slides,
+        # Видео по ссылке из поста: откуда, описание, превью и копия по просьбе
+        "external": (folder.meta_json or {}).get("external_video"),
+        "thumbnail_id": next((a.id for a in children if (a.meta_json or {}).get("thumbnail") and a.blob_id), None),
+        "save": (folder.meta_json or {}).get("save"),
     }
+
+
+@router.post("/recordings/{artifact_id}/save")
+def recording_save(artifact_id: int, request: Request, session: Session = Depends(get_session)) -> dict:
+    """«Сохранить копию видео»: в очередь, и задача копий запускается сразу, если автообновление работает."""
+    from monitor.resolvers.video import queue_copy
+
+    folder = session.get(Artifact, artifact_id)
+    if folder is None:
+        raise HTTPException(404, "Записи нет")
+    try:
+        save = queue_copy(session, folder)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    session.commit()
+    autosync = getattr(request.app.state, "autosync", None)
+    if autosync is not None:
+        autosync.run_soon("video_copies")
+    return {"save": save, "started": autosync is not None}
 
 
 # --- расписание ---

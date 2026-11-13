@@ -52,6 +52,18 @@ export default function CoursePage() {
               </span>
             </Link>
           ))}
+          {data.videos.length > 0 && (
+            <>
+              <h3>Видео по ссылкам из постов</h3>
+              {data.videos.map((v) => (
+                <Link key={v.id} to={`/recordings/${v.id}`} className="file">
+                  <span>📺</span>
+                  <span>{v.title}</span>
+                  <span className="muted">{duration(v.duration_s)}</span>
+                </Link>
+              ))}
+            </>
+          )}
         </div>
       )}
       {tab === "schedule" && <CourseSchedule course={data} onChange={reload} />}

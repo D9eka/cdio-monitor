@@ -28,8 +28,9 @@ from monitor.models import Source
 
 log = logging.getLogger(__name__)
 
-LINK_KINDS = ("yadisk", "elearn", "bbb", "tolk")
+LINK_KINDS = ("yadisk", "elearn", "bbb", "tolk", "video", "other")  # video и other: сведения о видео и копии страниц
 RARE_HOURS = 6  # расписание и перепроверка Диска меняются редко
+VIDEO_COPY_MINUTES = 10  # копии видео, которые попросили на сайте (или LLM): по одному за прогон
 
 
 @dataclass
@@ -68,6 +69,7 @@ class AutoSync:
         self.add("texts", "Текст из документов и OCR", every, normalize_texts)
         self.add("schedule", "Расписание из ЛК", RARE_HOURS * 60, sync_lk)
         self.add("recheck", "Обновления на Яндекс.Диске", RARE_HOURS * 60, recheck_yadisk)
+        self.add("video_copies", "Копии видео по просьбе", VIDEO_COPY_MINUTES, save_video_copies, own_lock=True)
         if self.settings.auto_transcribe:
             self.add("transcribe", "Расшифровка новых записей пар", every, transcribe_new, own_lock=True)
 
@@ -88,6 +90,11 @@ class AutoSync:
     def shutdown(self) -> None:
         if self._scheduler.running:
             self._scheduler.shutdown(wait=False)
+
+    def run_soon(self, name: str) -> None:
+        """Одна задача сейчас в фоне (например, копия видео сразу после нажатия кнопки)."""
+        if name in self.jobs:
+            threading.Thread(target=self.run, args=[name], daemon=True).start()
 
     def run_all_now(self) -> None:
         """«Обновить сейчас»: все задачи по очереди в фоне."""
@@ -215,3 +222,11 @@ def transcribe_new(settings: Settings, session_factory: sessionmaker[Session]) -
         raise RuntimeError("whisper.cpp не собран или нет модели: см. docs/ACCESS.md")
     stats = transcribe_pending(session_factory, settings.blobs_dir, engine, limit=1, since=fresh_since(settings))
     return ", ".join(f"{k} {v}" for k, v in stats.statuses.items()) or "новых записей нет"
+
+
+def save_video_copies(settings: Settings, session_factory: sessionmaker[Session]) -> str:
+    """Одно видео из очереди «Сохранить копию» за прогон: видеозагрузки долгие, остальное не ждёт."""
+    from monitor.resolvers.video import save_queued
+
+    counts = save_queued(session_factory, settings, limit=1)
+    return ", ".join(f"{k} {v}" for k, v in counts.items()) or "очередь пуста"

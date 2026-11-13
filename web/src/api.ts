@@ -138,6 +138,7 @@ export type CourseDetail = CourseRef & {
   pairs: Pair[];
   deadlines: Deadline[];
   recordings: RecordingSummary[];
+  videos: RecordingSummary[]; // видео по ссылкам из постов
 };
 
 export type MaterialGroup = { group: string; files: ArtifactInfo[] };
@@ -147,6 +148,9 @@ export type Recording = RecordingSummary & {
   videos: ArtifactInfo[];
   slides: { id: number; n: number; shown: [number, number][]; text_id: number | null }[];
   transcript: Transcript | null;
+  external: { site: string; url: string; uploader: string | null; published: string | null; description: string; language: string | null } | null;
+  thumbnail_id: number | null;
+  save: { status: "queued" | "saving" | "done" | "failed"; requested_at?: string; error?: string } | null;
 };
 
 export type SourcesStatus = {
@@ -189,6 +193,7 @@ export const api = {
   materials: (id: number) => request<MaterialGroup[]>(`/api/courses/${id}/materials`),
   recording: (id: number) => request<Recording>(`/api/recordings/${id}`),
   schedule: (start: string, days = 7) => request<Week>(`/api/schedule?start=${start}&days=${days}`),
+  saveVideo: (id: number) => post<{ save: Recording["save"]; started: boolean }>(`/api/recordings/${id}/save`),
   pair: (id: number) => request<Pair>(`/api/pairs/${id}`),
   setCourseStatus: (id: number, status: CourseStatus | null) =>
     post<{ status: CourseStatus }>(`/api/courses/${id}/status`, { status }),
@@ -235,6 +240,10 @@ export type DocumentText = {
   text_status: string | null;
   text_error: string | null;
   chunks: { position: number; locator: Locator; text: string }[];
+  // Копия страницы по ссылке: статья или снимок формы
+  web?: { url: string; kind: "page" | "form" | "file"; site: string | null; title: string | null; published: string | null; description: string | null; rendered?: boolean } | null;
+  html?: string;
+  captured_at?: string | null;
 };
 
 export type SearchHit = {
@@ -250,7 +259,7 @@ export type SearchHit = {
 
 export type Transcript = {
   status: "ok" | "empty" | "no_video" | "no_access" | "failed";
-  source: "whisper" | "kontur" | null;
+  source: "whisper" | "kontur" | "site_subtitles" | null;
   model: string | null;
   error: string | null;
   markers: { t: number; word: string; text: string }[];

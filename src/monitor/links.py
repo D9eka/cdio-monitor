@@ -6,9 +6,9 @@ from urllib.parse import urlsplit
 
 # URL со схемой или «голый» домен из известных (disk.yandex.ru/d/... без https://)
 _URL_RE = re.compile(
-    r"""(?:https?://|www\.)[^\s<>"'«»]+"""
+    r"""(?:https?://|www\.)[^\s<>"'«»›]+"""
     r"""|\b(?:disk\.yandex\.(?:ru|com|kz)|yadi\.sk|disk\.360\.yandex\.ru|elearn\.urfu\.ru"""
-    r"""|[\w-]+\.ktalk\.ru|youtu\.be|(?:www\.)?youtube\.com|rutube\.ru|vkvideo\.ru)/[^\s<>"'«»]*""",
+    r"""|[\w-]+\.ktalk\.ru|youtu\.be|(?:www\.)?youtube\.com|rutube\.ru|vkvideo\.ru)/[^\s<>"'«»›]*""",
     re.IGNORECASE,
 )
 

@@ -26,6 +26,8 @@ RESOLVERS = {
     "elearn": "monitor.resolvers.elearn",
     "bbb": "monitor.resolvers.bbb",
     "tolk": "monitor.resolvers.tolk",
+    "other": "monitor.resolvers.web",  # страницы, формы и файлы по прямым ссылкам
+    "video": "monitor.resolvers.video",  # YouTube, RuTube, VK Видео: сведения и субтитры, копия по просьбе
 }
 
 

@@ -1,9 +1,9 @@
 import { useEffect } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
-import { api, fileUrl } from "../api";
+import { api, fileUrl, type DocumentText } from "../api";
 import { CourseTag, Highlighted, Loading, locatorAnchor, locatorLabel, useLoad } from "../components";
-import { OriginButton } from "../origin";
-import { size } from "../format";
+import { OriginButton, OriginalLink } from "../origin";
+import { dateTime, size } from "../format";
 
 const STATUS: Record<string, string> = {
   empty: "Текста в файле нет.",
@@ -27,6 +27,7 @@ export default function DocumentPage() {
   }, [data, hash]);
 
   if (!data) return <Loading error={error} />;
+  if (data.web && data.html) return <WebCopy data={data} />;
   return (
     <>
       <h2>{data.title ?? "Документ"}</h2>
@@ -65,5 +66,41 @@ export default function DocumentPage() {
         })}
       </div>
     </>
+  );
+}
+
+// Копия страницы по ссылке из поста: статья как на сайте-источнике, но у нас; у формы — снимок вопросов
+function WebCopy({ data }: { data: DocumentText }) {
+  const web = data.web!;
+  // Ссылки статьи ведут на чужие сайты: открываем их в новой вкладке, наш сайт остаётся открытым
+  const onClick = (e: React.MouseEvent) => {
+    const a = (e.target as HTMLElement).closest("a");
+    const href = a?.getAttribute("href");
+    if (href && /^https?:/.test(href)) {
+      e.preventDefault();
+      window.open(href, "_blank", "noopener");
+    }
+  };
+  return (
+    <article className="post">
+      <h2>{web.title || data.title}</h2>
+      <div className="post-actions">
+        <CourseTag course={data.course} />
+        <span className="muted small">
+          {web.site}
+          {web.published && ` · ${web.published}`}
+          {data.captured_at && ` · копия от ${dateTime(data.captured_at)}`}
+        </span>
+        <OriginalLink url={web.url} big />
+        <OriginButton kind="artifact" id={data.id} />
+      </div>
+      {web.kind === "form" && (
+        <div className="banner-warn">
+          Снимок формы{data.captured_at && ` от ${dateTime(data.captured_at)}`}: вопросы на момент копии. Заполнять — в
+          оригинале.
+        </div>
+      )}
+      <div className="post-body" onClick={onClick} dangerouslySetInnerHTML={{ __html: data.html! }} />
+    </article>
   );
 }

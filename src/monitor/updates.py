@@ -126,6 +126,8 @@ def build_cards(session: Session, start: datetime, end: datetime, course_id: int
     folders = {a.id: a for a in artifacts if a.kind == "folder"}
     versions = dict(session.execute(select(ArtifactVersion.artifact_id, func.count()).group_by(ArtifactVersion.artifact_id)).all())
     for rec in recordings.values():
+        if "external_video" in (rec.meta_json or {}):
+            continue  # видео по ссылке из поста — не запись пары, в новости отдельно не идёт
         info = recording_info(rec)
         at = _iso_dt(info.get("start")) or _aware(rec.modified_at)
         if within(at) and rec.removed_at is None:
@@ -142,6 +144,8 @@ def build_cards(session: Session, start: datetime, end: datetime, course_id: int
         parent = folders.get(a.parent_id)
         updated = versions.get(a.id, 0) > 1
         origin = (a.external_key or "telegram:").split(":", 1)[0]
+        if origin == "web":
+            continue  # копия страницы по ссылке из поста видна в самом посте, отдельной новостью не нужна
         groups[(_day(at), a.course_id, parent.title if parent else None, updated, origin)].append(a)
     for (_, cid, folder, updated, origin), files in groups.items():
         files.sort(key=lambda a: a.title or "")

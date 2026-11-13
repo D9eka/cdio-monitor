@@ -89,7 +89,13 @@ def recording_info(art: Artifact) -> dict[str, Any] | None:
 
 
 def is_recording(art: Artifact) -> bool:
+    """Открывается в плеере: запись пары или видео по ссылке."""
     return recording_info(art) is not None
+
+
+def is_pair_recording(art: Artifact) -> bool:
+    """Запись самой пары (BBB, Толк), а не видео с YouTube или RuTube по ссылке из поста."""
+    return is_recording(art) and "external_video" not in (art.meta_json or {})
 
 
 def recording_videos(session: Session, folder: Artifact) -> list[Artifact]:

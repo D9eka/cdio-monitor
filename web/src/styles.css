@@ -310,3 +310,10 @@ mark { background: color-mix(in srgb, #facc15 55%, transparent); color: inherit;
 .post-body a[data-local]::after { content: " ●"; font-size: 0.6em; vertical-align: super; color: var(--ok); }
 .post-link { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; padding: 4px 0; border-bottom: 1px solid var(--line); }
 .folder-path { margin-top: 14px; }
+
+/* --- видео по ссылке --- */
+.ext-video { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.ext-video img { width: min(360px, 100%); border-radius: 8px; }
+.ext-video-empty { width: 200px; height: 112px; display: flex; align-items: center; justify-content: center; font-size: 2rem; background: var(--line); border-radius: 8px; }
+.ext-video-actions { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.ext-info { margin: 8px 0; }
