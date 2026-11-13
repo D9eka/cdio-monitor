@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from monitor.browser_login import LoginError, wait_for_login
-from monitor.http import HttpSource
+from monitor.http import HttpError, HttpSource
 
 LK_URL = "https://istudent.urfu.ru"
 LOGIN_PATH = "/student/keycloak-login"
@@ -65,7 +65,12 @@ class LkClient:
         xhr=True — запрос как у самой страницы (AJAX): фрагменты вроде расписания ЛК отдаёт только так.
         """
         headers = {"X-Requested-With": "XMLHttpRequest"} if xhr else None
-        resp = await self.src.request("GET", LK_URL + path, follow_redirects=True, headers=headers)
+        try:
+            resp = await self.src.request("GET", LK_URL + path, follow_redirects=True, headers=headers)
+        except HttpError as exc:
+            if exc.status == 401:  # сессия ЛК истекла: не ошибка сервера, а нужен вход
+                raise SessionExpired("Сессия ЛК истекла. Выполните: monitor lk login") from exc
+            raise
         final = str(resp.url)
         if LOGIN_PATH in final or urlsplit(final).hostname == SSO_HOST:
             raise SessionExpired("Сессия ЛК истекла. Выполните: monitor lk login")

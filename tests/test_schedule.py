@@ -140,6 +140,16 @@ def test_session_expired_on_redirect_to_sso():
         asyncio.run(go())
 
 
+
+def test_session_expired_on_401():
+    async def go():
+        transport = httpx.MockTransport(lambda request: httpx.Response(401, text="Unauthorized"))
+        async with httpx.AsyncClient(transport=transport) as http:
+            await LkClient(http, retry_delay=0).page("/s/schedule/schedule", xhr=True)
+
+    with pytest.raises(SessionExpired):
+        asyncio.run(go())
+
 def test_xhr_header_and_cookies():
     seen = {}
 
@@ -156,3 +166,32 @@ def test_xhr_header_and_cookies():
 
     asyncio.run(go())
     assert seen == {"xhr": "XMLHttpRequest", "cookie": "sid=abc"}
+
+
+class FakeLk:
+    """ЛК, который на любую страницу отдаёт один и тот же фрагмент и запоминает, что просили."""
+
+    def __init__(self):
+        self.asked: list[str] = []
+
+    async def page(self, path: str, xhr: bool = False):
+        self.asked.append(path)
+        return "https://istudent.urfu.ru" + path, HTML
+
+
+def test_sync_goes_back_for_whole_semester(ctx, tmp_path):
+    from monitor.config import Settings
+    from monitor.connectors.lk_schedule import sync_schedule
+
+    session, user, _ = ctx
+    settings = Settings(_env_file=None, data_dir=tmp_path, sources_file=tmp_path / "нет.yaml")
+    lk = FakeLk()
+    asyncio.run(sync_schedule(session, settings, lk, user, weeks_ahead=4, weeks_back=16))
+    times = sorted(int(p.split("=")[1]) for p in lk.asked if "startTime" in p)
+    week, current = 7 * 86400, 1794769200 - 7 * 86400  # из навигации в фикстуре: prev и next через две недели
+    back = [current - week - 2 * week * i for i in range(8)]  # 16 недель назад — 8 страниц по две недели
+    assert times == sorted(back + [current + week, current + 3 * week])
+
+    lk_default = FakeLk()
+    asyncio.run(sync_schedule(session, settings, lk_default, user))
+    assert len([p for p in lk_default.asked if "startTime" in p]) == 3  # как раньше: неделя назад и 4 вперёд

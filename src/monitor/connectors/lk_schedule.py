@@ -18,7 +18,9 @@ from monitor.sources_config import load_sources
 PAGE = timedelta(days=14)
 
 
-async def sync_schedule(session: Session, settings: Settings, client: LkClient, user: User, weeks_ahead: int = 4) -> ImportStats:
+async def sync_schedule(session: Session, settings: Settings, client: LkClient, user: User, weeks_ahead: int = 4,
+                        weeks_back: int = 1) -> ImportStats:
+    """weeks_back — сколько недель назад: прошедшие пары нужны, чтобы к ним привязались записи и сводки."""
     _, html = await client.page("/s/schedule/schedule", xhr=True)
     first, prev, nxt = parse_week(html)
     if prev is None or nxt is None:
@@ -28,7 +30,9 @@ async def sync_schedule(session: Session, settings: Settings, client: LkClient, 
     else:
         step = (nxt - prev) // 2  # шаг навигации (неделя)
         current = nxt - step  # начало текущей страницы
-        starts = [current - step] + [current + step + 2 * step * i for i in range(max(1, weeks_ahead // 2))]
+        # Страница показывает две недели: назад и вперёд шагаем по две
+        back = [current - step - 2 * step * i for i in range(max(1, -(-weeks_back // 2)))]
+        starts = back + [current + step + 2 * step * i for i in range(max(1, weeks_ahead // 2))]
         by_id: dict[str, Entry] = {e.external_id: e for e in first}
         for t in starts:
             _, page = await client.page(f"/s/schedule/schedule?startTime={t}", xhr=True)
@@ -49,7 +53,8 @@ async def sync_schedule(session: Session, settings: Settings, client: LkClient, 
     return stats
 
 
-async def sync_from_lk(session: Session, settings: Settings, user: User, weeks_ahead: int = 4, transport=None) -> ImportStats:
+async def sync_from_lk(session: Session, settings: Settings, user: User, weeks_ahead: int = 4, transport=None,
+                       weeks_back: int = 1) -> ImportStats:
     """Расписание с сохранённым входом в ЛК. Нет входа — RuntimeError; сессия истекла — SessionExpired,
     и источник получает статус auth_expired (сайт попросит войти заново)."""
     cookies = get_secret(session, settings, user.id, COOKIES_KIND, LK_URL)
@@ -57,7 +62,7 @@ async def sync_from_lk(session: Session, settings: Settings, user: User, weeks_a
         raise RuntimeError("Нет входа в ЛК. Выполните: monitor lk login")
     try:
         async with make_http(cookies, transport) as http:
-            return await sync_schedule(session, settings, LkClient(http), user, weeks_ahead)
+            return await sync_schedule(session, settings, LkClient(http), user, weeks_ahead, weeks_back)
     except SessionExpired:
         session.rollback()
         ensure_source(session, user).last_status = "auth_expired"

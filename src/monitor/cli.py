@@ -398,7 +398,10 @@ def _schedule_session():
 
 
 @schedule_app.command("sync")
-def schedule_sync(weeks: int = typer.Option(4, help="Сколько недель вперёд забирать")) -> None:
+def schedule_sync(
+    weeks: int = typer.Option(4, help="Сколько недель вперёд забирать"),
+    back: int = typer.Option(1, help="И сколько назад: 16 — весь семестр, чтобы к прошедшим парам привязались записи"),
+) -> None:
     """Забрать расписание из ЛК. Ручные правки не затираются."""
     from monitor.connectors.lk_schedule import sync_from_lk
     from monitor.lk.client import SessionExpired
@@ -406,7 +409,7 @@ def schedule_sync(weeks: int = typer.Option(4, help="Сколько недель
     settings, session, user = _schedule_session()
     with session:
         try:
-            stats = asyncio.run(sync_from_lk(session, settings, user, weeks))
+            stats = asyncio.run(sync_from_lk(session, settings, user, weeks, weeks_back=back))
         except (SecretsError, RuntimeError, SessionExpired) as exc:
             _fail(str(exc))
         session.commit()
