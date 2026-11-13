@@ -117,7 +117,12 @@ def problems(session: Session, settings: Settings) -> list[dict]:
 def save_vk_token(session: Session, settings: Settings, token: str) -> None:
     from monitor.connectors.vk import TOKEN_KIND, TOKEN_NAME
 
+    from monitor.connectors.vk import check_token
+
     check_key(settings)
+    problem = check_token(token)
+    if problem:
+        raise ValueError(problem)
     put_secret(session, settings, ensure_owner(session, settings.owner_tg_id).id, TOKEN_KIND, TOKEN_NAME, token.strip())
     _clear_expired(session, "vk")
 

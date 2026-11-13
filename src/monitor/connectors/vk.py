@@ -250,6 +250,27 @@ def video_info(url: str, token: str, http: httpx.Client | None = None) -> dict |
             "language": None}
 
 
+def check_token(token: str, http: httpx.Client | None = None) -> str | None:
+    """Проверка ключа перед сохранением. None — ключ рабочий, иначе понятная причина."""
+    token = token.strip()
+    if not token or len(token) > 1000 or any(c.isspace() for c in token):
+        return "это не похоже на ключ: сервисный ключ — одна строка без пробелов. Скопируйте его ещё раз (значок глаза, затем копировать)"
+    own = http is None
+    http = http or httpx.Client(timeout=30)
+    try:
+        data = http.post(f"{API}/utils.resolveScreenName", data={"screen_name": "vk", "access_token": token,
+                                                                 "v": VERSION}).json()
+    except (httpx.HTTPError, ValueError) as exc:
+        return f"ВК не ответил: {type(exc).__name__}"
+    finally:
+        if own:
+            http.close()
+    err = data.get("error")
+    if err:
+        return f"ВК не принял ключ: {err.get('error_msg', err.get('error_code'))}"
+    return None
+
+
 def vk_token(session: Session | None, settings: Settings) -> str | None:
     if session is not None and settings.secret_key:
         from monitor.secrets import get_secret

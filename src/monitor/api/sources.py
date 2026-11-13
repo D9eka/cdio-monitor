@@ -269,7 +269,7 @@ def access_vk(body: TokenBody, request: Request, session: Session = Depends(get_
         raise HTTPException(400, "Пустой ключ")
     try:
         access.save_vk_token(session, settings, body.token)
-    except SecretsError as exc:
+    except (SecretsError, ValueError) as exc:
         raise HTTPException(400, str(exc)) from exc
     session.commit()
     autosync = getattr(request.app.state, "autosync", None)

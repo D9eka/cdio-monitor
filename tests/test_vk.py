@@ -143,3 +143,15 @@ def test_video_info_via_api_like_ytdlp():
     assert info["id"] == "-123_456" and info["extractor_key"] == "VK" and info["uploader"] == "Системная инженерия УрФУ"
     assert info["thumbnail"] == "https://i/b.jpg" and info["upload_date"] == "20251111" and info["duration"] == 5400
     assert vk.video_info("https://youtube.com/watch?v=x", "t") is None
+
+
+def test_check_token_rejects_pasted_text_and_bad_key():
+    assert "без пробелов" in vk.check_token("Ключи доступа Защищённый ключ ****")
+
+    def bad(request):
+        return httpx.Response(200, json={"error": {"error_code": 5, "error_msg": "invalid access_token"}})
+
+    with httpx.Client(transport=httpx.MockTransport(bad)) as http:
+        assert "не принял" in vk.check_token("abc123", http)
+    with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"response": {"type": "group"}}))) as http:
+        assert vk.check_token("abc123", http) is None
