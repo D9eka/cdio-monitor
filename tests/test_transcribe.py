@@ -201,3 +201,8 @@ def test_silent_screen_share_is_skipped(factory, settings, monkeypatch):
     with factory() as s:
         videos = {a.title: a.meta_json.get("audio") for a in s.scalars(select(Artifact).where(Artifact.parent_id == fid))}
     assert videos == {"webcams.mp4": True, "deskshare.mp4": None}  # демонстрацию даже не пришлось открывать
+
+
+def test_marker_needs_whole_word():
+    assert find_markers([Segment(0, 5, "Пишем техзадание на модуль")]) == []
+    assert [m["word"] for m in find_markers([Segment(0, 5, "Домашнее задание: эссе")])] == ["домашнее"]
