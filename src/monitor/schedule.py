@@ -214,7 +214,8 @@ def effective(session: Session, user: User, start: datetime, end: datetime, kind
     events = session.scalars(select(Event).where(Event.user_id == user.id, Event.kind == kind).order_by(Event.starts_at))
     for event in events:
         row = {"id": event.id, "kind": event.kind, **{k: getattr(event, k) for k in IMPORTED}, "course_id": event.course_id,
-               "manual": event.source_id is None, "status": "ok", "overrides": [], "meta": event.meta_json or {}}
+               "manual": event.source_id is None, "status": "ok", "overrides": [], "meta": event.meta_json or {},
+               "task_id": event.task_id}
         if event.removed_at is not None:
             row["status"] = "removed"
         for o in session.scalars(

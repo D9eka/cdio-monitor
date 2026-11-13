@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, eventTime, type CalendarEvent, type CourseDetail, type CourseStatus, type Item } from "../api";
-import { DeadlineCard, FileRow, ItemCard, Loading, PairCard, useLoad } from "../components";
+import { DeadlineCard, FileRow, ItemCard, Loading, PairCard, TaskRow, useLoad } from "../components";
 import { day, dayKey, dayLabel, duration } from "../format";
 
-type Tab = "feed" | "materials" | "recordings" | "schedule";
+type Tab = "feed" | "tasks" | "materials" | "recordings" | "schedule";
 
 const STATUS_LABEL: Record<CourseStatus, string> = { active: "Активный", archive: "В архиве", ignore: "Игнор" };
 
@@ -28,6 +28,7 @@ export default function CoursePage() {
         {(
           [
             ["feed", "Лента"],
+            ["tasks", `Задачи (${data.tasks.filter((t) => t.status === "open" || t.status === "maybe").length})`],
             ["materials", "Материалы"],
             ["recordings", `Записи пар (${data.recordings.length})`],
             ["schedule", `Расписание (${ahead})`],
@@ -39,6 +40,16 @@ export default function CoursePage() {
         ))}
       </div>
       {tab === "feed" && <Feed id={id} />}
+      {tab === "tasks" && (
+        <div>
+          {data.tasks.length === 0 && <p className="muted">Задач нет.</p>}
+          {data.tasks
+            .filter((t) => t.status !== "dismissed")
+            .map((t) => (
+              <TaskRow key={t.id} task={t} showCourse={false} />
+            ))}
+        </div>
+      )}
       {tab === "materials" && <Materials id={id} />}
       {tab === "recordings" && (
         <div>

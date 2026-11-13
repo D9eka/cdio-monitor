@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { api, type Deadline, type NowPair, type Today } from "../api";
 import { DayDigest, UpdateCard, courseFull } from "../cards";
-import { CourseTag, DeadlineCard, EventsByDay, Loading, useLoad } from "../components";
+import { CourseTag, DeadlineCard, EventsByDay, Loading, TaskRow, useLoad } from "../components";
 import { dateTime, day, time } from "../format";
 
 export default function TodayPage() {
@@ -26,6 +26,21 @@ export default function TodayPage() {
         <h2>Сегодня</h2>
         <NowBlock now={data.now} />
       </section>
+
+      {data.check.length > 0 && (
+        <section>
+          <div className="section-head">
+            <h2>Возможно, задание: проверь</h2>
+            <Link to="/tasks" className="button-link">
+              Все задачи →
+            </Link>
+          </div>
+          <p className="muted small">Нейронка не уверена, что это задание. Откройте и отметьте «Задание» или «Не задание».</p>
+          {data.check.map((t) => (
+            <TaskRow key={t.id} task={t} />
+          ))}
+        </section>
+      )}
 
       <section>
         <h2>Ближайшие события</h2>

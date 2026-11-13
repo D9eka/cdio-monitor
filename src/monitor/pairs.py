@@ -133,6 +133,8 @@ class Calendar:
             "post_id": meta.get("item_id"),  # наша копия задания, откуда срок
             "status": row["status"], "manual": row["manual"], "edited": bool(row["overrides"]),
             "passed": row["starts_at"] <= now, "moved_from": history[-1]["was"] if history else None,
+            # Срок задачи, которую нашла нейронка: ссылка на задачу, «проверь» при низкой уверенности, место на паре
+            "task_id": row.get("task_id"), "check": bool(meta.get("check")), "recording": meta.get("recording"),
         }
 
     def join_url(self, row: dict, alerts: list[dict]) -> str | None:

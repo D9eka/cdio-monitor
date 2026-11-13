@@ -317,3 +317,30 @@ mark { background: color-mix(in srgb, #facc15 55%, transparent); color: inherit;
 .ext-video-empty { width: 200px; height: 112px; display: flex; align-items: center; justify-content: center; font-size: 2rem; background: var(--line); border-radius: 8px; }
 .ext-video-actions { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .ext-info { margin: 8px 0; }
+
+/* Задачи и пометки нейронки */
+.badge-ai { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+.badge-assignment, .badge-deadline { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.badge-check { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.card-noise { display: block; width: 100%; text-align: left; border: 1px dashed var(--line); background: none; padding: 0.3em 0.6em; margin: 0.3em 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.task-chip { display: inline-block; margin: 0.2em 0.4em 0 0; }
+.task-row { display: flex; gap: 0.6em; align-items: flex-start; padding: 0.55em 0.7em; border: 1px solid var(--line); border-radius: 10px; margin: 0.35em 0; color: inherit; }
+.task-row:hover { border-color: var(--accent); text-decoration: none; }
+.task-row.deadline-soon { border-color: var(--warn); }
+.task-row.deadline-passed, .task-done, .task-dismissed { opacity: 0.6; }
+.task-check { width: 1.2em; text-align: center; color: var(--muted); }
+.task-body { display: flex; flex-direction: column; min-width: 0; }
+.task-title { overflow-wrap: anywhere; }
+.task-maybe { border-style: dashed; }
+.task-actions { display: flex; flex-wrap: wrap; gap: 0.5em; margin: 0.8em 0; }
+.task-deadline { margin: 0.5em 0; }
+.task-badge-maybe { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.task-desc-edit { width: 100%; box-sizing: border-box; font: inherit; }
+.steps { display: flex; flex-direction: column; gap: 0.3em; }
+.step { display: flex; gap: 0.5em; align-items: baseline; }
+.step-done span { text-decoration: line-through; color: var(--muted); }
+.inline-form { display: flex; flex-wrap: wrap; gap: 0.4em; align-items: center; }
+.inline-form input:not([type="checkbox"]) { min-width: 0; flex: 1 1 12em; }
+.marker-group { display: inline-flex; gap: 0.3em; align-items: baseline; }
+.marker-maybe { border-style: dashed; }
+blockquote { margin: 0.4em 0; padding-left: 0.7em; border-left: 3px solid var(--line); color: var(--muted); }

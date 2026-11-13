@@ -70,6 +70,10 @@ class AutoSync:
         self.add("schedule", "Расписание из ЛК", RARE_HOURS * 60, sync_lk)
         self.add("recheck", "Обновления на Яндекс.Диске", RARE_HOURS * 60, recheck_yadisk)
         self.add("video_copies", "Копии видео по просьбе", VIDEO_COPY_MINUTES, save_video_copies, own_lock=True)
+        from monitor.llm import configured
+
+        if self.settings.auto_llm and configured(self.settings):
+            self.add("llm", "Нейронка: новые посты и пары", every, analyze_new, own_lock=True)
         if self.settings.auto_transcribe:
             self.add("transcribe", "Расшифровка новых записей пар", every, transcribe_new, own_lock=True)
 
@@ -192,6 +196,20 @@ def normalize_texts(settings: Settings, session_factory: sessionmaker[Session]) 
     done = sum(stats.statuses.values())
     line = f"разобрано документов {done}, с текстом {stats.statuses['ok']}, сообщений {stats.items}"
     return line + ("; остальное в следующий раз" if stats.stopped_early else "")
+
+
+def analyze_new(settings: Settings, session_factory: sessionmaker[Session]) -> str:
+    """Новые и изменённые посты за AUTO_RESOLVE_DAYS и новые расшифровки. Старое — monitor llm posts."""
+    from monitor.processing.run import analyze_posts, analyze_transcripts
+
+    days = settings.auto_resolve_days
+    since = datetime.now(UTC) - timedelta(days=days) if days > 0 else None
+    posts = asyncio.run(analyze_posts(session_factory, settings, limit=200, since=since))
+    pairs = asyncio.run(analyze_transcripts(session_factory, settings, limit=5))
+    line = f"постов {posts.done}, пар {pairs.done}, задач {posts.tasks + pairs.tasks}"
+    if posts.queued:
+        line += f", видео в очередь {posts.queued}"
+    return line + (f"; ошибок {posts.failed + pairs.failed}" if posts.failed or pairs.failed else "")
 
 
 def sync_lk(settings: Settings, session_factory: sessionmaker[Session]) -> str:

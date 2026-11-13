@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, fileUrl, type Recording, type Transcript } from "../api";
 import { CourseTag, Highlighted, Loading, useLoad } from "../components";
 import { OriginButton, OriginalLink } from "../origin";
@@ -109,6 +109,7 @@ const TRANSCRIPT_STATUS: Record<string, string> = {
 function TranscriptPanel({ transcript, now, seek }: { transcript: Transcript | null; now: number; seek: (t: number) => void }) {
   const [filter, setFilter] = useState("");
   const [follow, setFollow] = useState(true);
+  const [raw, setRaw] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const segments = transcript?.segments ?? [];
   const current = segments.findIndex((s, i) => now >= s.t && now < (segments[i + 1]?.t ?? s.end ?? Infinity));
@@ -138,9 +139,29 @@ function TranscriptPanel({ transcript, now, seek }: { transcript: Transcript | n
           расшифровка Whisper.
         </div>
       )}
-      {transcript.markers.length > 0 && (
+      {transcript.llm && (
         <div className="markers">
-          <span className="muted small">Возможно, задание:</span>
+          <span className="muted small">{transcript.llm.length ? "Задания на паре:" : "Нейронка заданий на паре не нашла."}</span>
+          {transcript.llm.map((m) => (
+            <span key={m.t} className="marker-group">
+              <button className={`marker ${m.confidence < 0.7 ? "marker-maybe" : ""}`} onClick={() => seek(m.t)} title={m.quote}>
+                ⚑ {clock(m.t)} {m.title}
+              </button>
+              <Link to={`/tasks/${m.task_id}`} className="small">
+                задача
+              </Link>
+            </span>
+          ))}
+          {transcript.markers.length > 0 && (
+            <button className="link small" onClick={() => setRaw(!raw)}>
+              {raw ? "скрыть слова-маркеры" : `слова-маркеры (${transcript.markers.length})`}
+            </button>
+          )}
+        </div>
+      )}
+      {transcript.markers.length > 0 && (!transcript.llm || raw) && (
+        <div className="markers">
+          <span className="muted small">{transcript.llm ? "Слова-маркеры:" : "Возможно, задание:"}</span>
           {transcript.markers.map((m) => (
             <button key={m.t} className="marker" onClick={() => seek(m.t)} title={m.text}>
               ⚑ {clock(m.t)} {m.word}
@@ -212,6 +233,7 @@ function ExternalVideo({ data }: { data: Recording }) {
         </button>
         {status && <span className={status === "failed" ? "error small" : "muted small"}>{SAVE_STATUS[status] ?? status}</span>}
         {save?.error && <span className="error small">{save.error}</span>}
+        {save?.by === "llm" && <span className="muted small">Копию попросила нейронка{save.reason ? `: ${save.reason}` : ""}</span>}
         <span className="muted small">Пока копии нет, смотреть можно в оригинале.</span>
       </div>
     </div>

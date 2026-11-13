@@ -167,6 +167,8 @@ class Item(Base):
     edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     raw_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    # Разбор нейронкой (processing/posts.py): класс записи, курс, если угадан, причина, версия промпта
+    analysis_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     links: Mapped[list["Link"]] = relationship(back_populates="item")
@@ -302,6 +304,12 @@ class Chunk(Base):
 
 
 class Task(Base):
+    """Задача: что сделать и к какому сроку. Её находит нейронка в постах и на парах или добавляет пользователь.
+
+    Одно задание из чата и из eLearn — одна задача с несколькими источниками (task_sources).
+    Поля, которые пользователь поправил на сайте (meta_json.edited), повторный разбор не трогает.
+    """
+
     __tablename__ = "tasks"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -312,13 +320,24 @@ class Task(Base):
     deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     status: Mapped[str] = mapped_column(String(20), default="open")  # open / done / maybe / dismissed
     confidence: Mapped[float | None] = mapped_column(Float)
+    # submit — как сдавать, deadline_text — срок словами из источника, edited — поля, правленные вручную
+    meta_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class TaskSource(Base):
+    """Откуда задача: пост (item_id) или место на паре (artifact_id записи и locator {"t": секунды})."""
+
     __tablename__ = "task_sources"
 
-    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), primary_key=True)
-    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), primary_key=True)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), index=True)
+    item_id: Mapped[int | None] = mapped_column(ForeignKey("items.id"), index=True)
+    artifact_id: Mapped[int | None] = mapped_column(ForeignKey("artifacts.id"), index=True)
+    locator: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    quote: Mapped[str | None] = mapped_column(Text)  # что сказано или написано о задаче
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class ChecklistItem(Base):
@@ -389,6 +408,25 @@ class Reminder(Base):
     fire_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     snoozed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LlmRun(Base):
+    """Вызов нейронки: вход, ответ и токены. Тот же вход (key) второй раз не отправляется."""
+
+    __tablename__ = "llm_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(64), unique=True)  # sha256 модели, версии промпта и сообщений
+    task: Mapped[str] = mapped_column(String(50), index=True)  # post / transcript
+    model: Mapped[str] = mapped_column(String(100))
+    request_json: Mapped[list[Any]] = mapped_column(JSON)
+    response_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cached_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    took_s: Mapped[float | None] = mapped_column(Float)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Digest(Base):

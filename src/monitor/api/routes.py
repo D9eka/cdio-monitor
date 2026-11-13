@@ -10,11 +10,12 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import and_, exists, func, or_, select
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session, aliased, object_session
 
 from monitor.api.deps import current_user, get_session
+from monitor.api.tasks import _hidden_courses as hidden_courses, task_dict
 from monitor.artifacts import is_pair_recording, is_recording, recording_info, recording_videos
-from monitor.models import Artifact, ArtifactSource, Chunk, Course, Event, EventOverride, Item, Link, Source, User
+from monitor.models import Artifact, ArtifactSource, Chunk, Course, Event, EventOverride, Item, Link, Source, Task, TaskSource, User
 from monitor.pairs import Calendar, day_bounds, needs_login, today_block
 from monitor.schedule import BELLS, LOCAL_TZ, add_override, reevaluate
 from monitor.updates import daily_digest, latest_teacher_actions
@@ -55,7 +56,17 @@ def _item(i: Item, sources: dict[int, Source], courses: dict[int, Course], files
         "links": [{"url": link.url, "kind": link.kind, "status": link.status} for link in i.links],
         "edited_at": _aware(i.edited_at),
         "files": [_artifact(a) for a in files],
+        "analysis": _analysis(i),
     }
+
+
+def _analysis(i: Item) -> dict | None:
+    """Что поняла нейронка: класс поста, угадан ли курс, сколько задач."""
+    a = i.analysis_json
+    if not a:
+        return None
+    return {"kind": a.get("kind"), "summary": a.get("summary"), "tasks": a.get("tasks") or [],
+            "course_guessed": a.get("course_id") is not None and a.get("course_id") == i.course_id}
 
 
 def _attachments(session: Session, item_ids: list[int]) -> dict[int, list[Artifact]]:
@@ -122,7 +133,25 @@ def today(session: Session = Depends(get_session), user: User = Depends(current_
         "teachers": latest_teacher_actions(session, now),
         "day": digest["days"][0] if digest["days"] else None,
         "needs_login": needs_login(session),
+        # «Возможно, задание, проверь»: сомнительные находки нейронки, свежие и с несгоревшим сроком
+        "check": [task_dict(session, t) for t in session.scalars(
+            select(Task).where(Task.user_id == user.id, Task.status == "maybe").order_by(Task.created_at.desc()))
+            if _fresh(t, now) and t.course_id not in hidden_courses(session)][:10],
     }
+
+
+def _fresh(task: Task, now: datetime) -> bool:
+    if task.deadline is not None:
+        return _aware(task.deadline) > now
+    from monitor.api.tasks import _source_at
+
+    first = task_first_source(task)
+    given = _source_at(object_session(task), first) or _aware(task.created_at)
+    return given > now - timedelta(days=14)
+
+
+def task_first_source(task: Task):
+    return object_session(task).scalar(select(TaskSource).where(TaskSource.task_id == task.id).order_by(TaskSource.id).limit(1))
 
 
 @router.get("/digest")
@@ -176,6 +205,9 @@ def course_detail(course_id: int, session: Session = Depends(get_session), user:
         "deadlines": [cal.deadline(r, now) for r in cal.deadlines],
         "recordings": [_recording(a) for a in recordings],
         "videos": [_recording(a) for a in videos],
+        "tasks": [task_dict(session, t) for t in session.scalars(
+            select(Task).where(Task.course_id == course_id, Task.user_id == user.id)
+            .order_by(Task.deadline.is_(None), Task.deadline.desc(), Task.id.desc()))],
     }
 
 
@@ -255,6 +287,7 @@ def _transcript(session: Session, folder: Artifact) -> dict | None:
         "model": info.get("model"),
         "error": info.get("error"),
         "markers": info.get("markers") or [],
+        "llm": (info.get("llm") or {}).get("tasks"),  # задания, которые нейронка нашла в речи
         "segments": [{"t": (c.locator or {}).get("t", 0), "end": (c.locator or {}).get("end"), "text": c.text or ""}
                      for c in chunks],
     }

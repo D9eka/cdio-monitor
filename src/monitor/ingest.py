@@ -165,13 +165,13 @@ def course_resolver(session: Session, source_id: int) -> Callable[[str | None], 
 def reassign_courses(session: Session, source: Source) -> int:
     """Пересчитывает курс у уже сохранённых записей и их вложений после смены маппинга.
 
-    Пока курс задаётся только конфигом, поэтому перезаписывается всегда. Когда появится
-    ручная правка и LLM-классификация, нужно будет хранить, откуда взят курс, и не трогать ручной.
+    Курс из конфига главнее. Если конфиг курса не даёт, остаётся курс, который угадала нейронка
+    (analysis_json.course_id, processing/posts.py).
     """
     course_for = course_resolver(session, source.id)
     changed = 0
     for item in session.scalars(select(Item).where(Item.source_id == source.id)):
-        course_id = course_for(item.thread_id)
+        course_id = course_for(item.thread_id) or (item.analysis_json or {}).get("course_id")
         if item.course_id != course_id:
             item.course_id = course_id
             changed += 1

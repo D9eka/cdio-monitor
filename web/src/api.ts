@@ -13,8 +13,59 @@ export type Item = {
   created_at: string;
   links: { url: string; kind: string; status: string }[];
   files: ArtifactInfo[];
+  analysis?: Analysis | null;
   edited_at: string | null;
   revisions?: number; // версий поста; больше 1 — его правили
+};
+
+// Что поняла нейронка о посте
+export type Analysis = {
+  kind: "assignment" | "deadline" | "material" | "announcement" | "question" | "noise";
+  summary: string | null;
+  tasks: number[];
+  course_guessed: boolean;
+};
+
+export const KIND_LABEL: Record<Analysis["kind"], string> = {
+  assignment: "задание",
+  deadline: "срок",
+  material: "материал",
+  announcement: "объявление",
+  question: "вопрос",
+  noise: "болтовня",
+};
+
+export type TaskStatus = "open" | "maybe" | "done" | "dismissed";
+
+export type TaskSourceRef =
+  | { kind: "post"; item_id: number; quote: string | null; where: string | null; author: string | null; at: string | null; url: string | null }
+  | { kind: "recording"; artifact_id: number; t: number | null; quote: string | null; where: string | null; at: string | null };
+
+export type Task = {
+  id: number;
+  title: string;
+  status: TaskStatus;
+  confidence: number | null;
+  course: CourseRef | null;
+  deadline: string | null;
+  passed: boolean;
+  deadline_text: string | null;
+  deadline_from: "elearn" | "llm" | "manual" | null;
+  submit: string | null;
+  edited: string[];
+  origin: "llm" | "manual";
+  steps_done: number;
+  steps_total: number;
+  created_at: string;
+  sources_count?: number;
+  source_at?: string | null; // когда задачу дали: дата поста или пары
+  first_source?: { kind: "post"; item_id: number } | { kind: "recording"; artifact_id: number; t: number | null } | null;
+};
+
+export type TaskFull = Task & {
+  description: string | null;
+  steps: { id: number; text: string; done: boolean }[];
+  sources: TaskSourceRef[];
 };
 
 export type ArtifactInfo = {
@@ -74,6 +125,9 @@ export type Deadline = {
   passed: boolean;
   moved_from: string | null;
   post_id: number | null; // наша копия задания, откуда срок
+  task_id: number | null; // задача, к которой срок
+  check: boolean; // срок поняла нейронка не уверенно: проверь
+  recording: { id: number; t: number | null } | null; // срок прозвучал на паре
 };
 
 export type CalendarEvent = Pair | Deadline;
@@ -116,6 +170,7 @@ export type Today = {
   teachers: Card[];
   day: DigestDay | null;
   needs_login: { type: string; name: string; command: string | null }[];
+  check: Task[]; // «возможно, задание»: проверь
 };
 
 export type CourseStatus = "active" | "archive" | "ignore";
@@ -139,6 +194,7 @@ export type CourseDetail = CourseRef & {
   deadlines: Deadline[];
   recordings: RecordingSummary[];
   videos: RecordingSummary[]; // видео по ссылкам из постов
+  tasks: Task[];
 };
 
 export type MaterialGroup = { group: string; files: ArtifactInfo[] };
@@ -150,7 +206,7 @@ export type Recording = RecordingSummary & {
   transcript: Transcript | null;
   external: { site: string; url: string; uploader: string | null; published: string | null; description: string; language: string | null } | null;
   thumbnail_id: number | null;
-  save: { status: "queued" | "saving" | "done" | "failed"; requested_at?: string; error?: string } | null;
+  save: { status: "queued" | "saving" | "done" | "failed"; requested_at?: string; error?: string; by?: "user" | "llm"; reason?: string } | null;
 };
 
 export type SourcesStatus = {
@@ -184,9 +240,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 const post = <T>(path: string, body?: unknown) =>
   request<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
+const patch = <T>(path: string, body: unknown) =>
+  request<T>(path, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 export const api = {
   today: () => request<Today>("/api/today"),
+  tasks: (courseId?: number) => request<Task[]>(`/api/tasks${courseId ? `?course_id=${courseId}` : ""}`),
+  task: (id: number) => request<TaskFull>(`/api/tasks/${id}`),
+  editTask: (
+    id: number,
+    body: Partial<{ title: string; description: string; deadline: string; clear_deadline: boolean; status: TaskStatus; course_id: number }>,
+  ) => patch<TaskFull>(`/api/tasks/${id}`, body),
+  addTask: (body: { title: string; course_id?: number; deadline?: string; description?: string }) => post<TaskFull>("/api/tasks", body),
+  addStep: (taskId: number, text: string) => post<TaskFull>(`/api/tasks/${taskId}/steps`, { text }),
+  editStep: (id: number, body: { done?: boolean; text?: string }) => patch<TaskFull>(`/api/steps/${id}`, body),
+  deleteStep: (id: number) => request<TaskFull>(`/api/steps/${id}`, { method: "DELETE" }),
   courses: () => request<CourseSummary[]>("/api/courses"),
   course: (id: number) => request<CourseDetail>(`/api/courses/${id}`),
   feed: (id: number, offset: number) => request<{ total: number; items: Item[] }>(`/api/courses/${id}/feed?offset=${offset}`),
@@ -263,6 +331,7 @@ export type Transcript = {
   model: string | null;
   error: string | null;
   markers: { t: number; word: string; text: string }[];
+  llm: { t: number; title: string; task_id: number; confidence: number; quote: string }[] | null; // задания по мнению нейронки
   segments: { t: number; end: number | null; text: string }[];
 };
 

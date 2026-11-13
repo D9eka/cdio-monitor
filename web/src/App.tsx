@@ -10,9 +10,11 @@ import SearchPage, { SearchBox } from "./pages/Search";
 import SchedulePage from "./pages/Schedule";
 import SourcesPage from "./pages/Sources";
 import TodayPage from "./pages/Today";
+import TasksPage, { TaskPage } from "./pages/Tasks";
 
 const NAV = [
   { to: "/", label: "Сегодня" },
+  { to: "/tasks", label: "Задачи" },
   { to: "/courses", label: "Курсы" },
   { to: "/schedule", label: "Расписание" },
 ];
@@ -37,6 +39,8 @@ export default function App() {
         <Routes>
           <Route path="/" element={<TodayPage />} />
           <Route path="/digest" element={<DigestPage />} />
+          <Route path="/tasks" element={<TasksPage />} />
+          <Route path="/tasks/:id" element={<TaskPage />} />
           <Route path="/courses" element={<CoursesPage />} />
           <Route path="/courses/:id" element={<CoursePage />} />
           <Route path="/recordings/:id" element={<RecordingPage />} />

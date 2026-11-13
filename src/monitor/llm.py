@@ -1,0 +1,138 @@
+"""Нейронка через OpenAI-совместимый API (DeepSeek и другие): LLM_BASE_URL, LLM_API_KEY, LLM_MODEL в .env.
+
+- Ответ строго JSON и проверяется pydantic-схемой. Не по схеме — одна повторная попытка с текстом ошибки.
+- Каждый вызов записывается в llm_runs: вход, ответ, токены. Тот же вход второй раз не отправляется,
+  поэтому повторный прогон бесплатный, а разбор можно повторить, поменяв только код применения.
+- Без ключа нейронка не вызывается вовсе (NoLlm), всё остальное работает как раньше.
+"""
+
+import hashlib
+import json
+import time
+from typing import Any, TypeVar
+
+from pydantic import BaseModel, ValidationError
+from sqlalchemy import case, func, select
+from sqlalchemy.orm import Session
+
+from monitor.config import Settings
+from monitor.models import LlmRun
+
+T = TypeVar("T", bound=BaseModel)
+
+
+class NoLlm(Exception):
+    """Нейронка не настроена: нет LLM_API_KEY или LLM_MODEL."""
+
+
+class LlmError(Exception):
+    """Нейронка не ответила или дважды ответила не по схеме."""
+
+
+def configured(settings: Settings) -> bool:
+    return bool(settings.llm_api_key and settings.llm_model)
+
+
+def schema_hint(schema: type[BaseModel]) -> str:
+    """Схема ответа для промпта: модели проще держать формат, если он показан явно."""
+    return json.dumps(schema.model_json_schema(), ensure_ascii=False, separators=(",", ":"))
+
+
+class Llm:
+    def __init__(self, settings: Settings, client=None):
+        if client is None:
+            if not configured(settings):
+                raise NoLlm("нейронка не настроена: впишите LLM_BASE_URL, LLM_API_KEY и LLM_MODEL в .env")
+            from openai import AsyncOpenAI
+
+            client = AsyncOpenAI(base_url=settings.llm_base_url or None, api_key=settings.llm_api_key,
+                                 timeout=120, max_retries=2)
+        self.client = client
+        self.model = settings.llm_model or "test"
+        self.extra = {} if settings.llm_thinking is None else {
+            "extra_body": {"thinking": {"type": "enabled" if settings.llm_thinking else "disabled"}}}
+
+    def key(self, task: str, version: int, messages: list[dict]) -> str:
+        raw = json.dumps([self.model, task, version, messages], ensure_ascii=False, sort_keys=True)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def cached(self, session: Session, task: str, version: int, messages: list[dict], schema: type[T]) -> T | None:
+        run = session.scalar(select(LlmRun).where(LlmRun.key == self.key(task, version, messages)))
+        if run is None or run.response_json is None or run.error:
+            return None
+        try:
+            return schema.model_validate(run.response_json)
+        except ValidationError:
+            return None  # схему поменяли: спросим заново
+
+    async def ask(self, session: Session, task: str, version: int, messages: list[dict], schema: type[T]) -> T:
+        found = self.cached(session, task, version, messages, schema)
+        if found is not None:
+            return found
+        key = self.key(task, version, messages)
+        run = session.scalar(select(LlmRun).where(LlmRun.key == key))
+        if run is None:
+            run = LlmRun(key=key, task=task, model=self.model, request_json=messages)
+            session.add(run)
+        run.prompt_tokens = run.cached_tokens = run.completion_tokens = 0
+        started = time.monotonic()
+        dialog = list(messages)
+        error = None
+        try:
+            for attempt in range(2):
+                text = await self._complete(run, dialog)
+                try:
+                    result = schema.model_validate(json.loads(text))
+                except (json.JSONDecodeError, ValidationError) as exc:
+                    error = f"ответ не по схеме: {str(exc)[:800]}"
+                    dialog += [{"role": "assistant", "content": text},
+                               {"role": "user", "content": f"Ответ не по схеме: {str(exc)[:800]}\n"
+                                                           "Верни исправленный ответ: только JSON по той же схеме."}]
+                    continue
+                run.response_json, run.error = result.model_dump(mode="json"), None
+                return result
+            run.response_json, run.error = None, error
+            raise LlmError(error)
+        except LlmError:
+            raise
+        except Exception as exc:
+            run.response_json, run.error = None, f"{type(exc).__name__}: {exc}"[:1000]
+            raise LlmError(run.error) from exc
+        finally:
+            run.took_s = round(time.monotonic() - started, 2)
+            session.flush()
+
+    async def _complete(self, run: LlmRun, dialog: list[dict]) -> str:
+        resp = await self.client.chat.completions.create(
+            model=self.model, messages=dialog, temperature=0, response_format={"type": "json_object"}, **self.extra)
+        usage = getattr(resp, "usage", None)
+        if usage is not None:
+            run.prompt_tokens += usage.prompt_tokens or 0
+            run.completion_tokens += usage.completion_tokens or 0
+            # DeepSeek: prompt_cache_hit_tokens; OpenAI: prompt_tokens_details.cached_tokens
+            details = getattr(usage, "prompt_tokens_details", None)
+            run.cached_tokens += (getattr(usage, "prompt_cache_hit_tokens", None)
+                                  or (getattr(details, "cached_tokens", None) if details else None) or 0)
+        return resp.choices[0].message.content or ""
+
+
+def estimate_tokens(messages: list[dict]) -> int:
+    """Грубая оценка без токенизатора: русский текст около 3 символов на токен."""
+    return sum(len(m["content"]) for m in messages) // 3 + 4 * len(messages)
+
+
+def usage(session: Session, settings: Settings) -> dict[str, Any]:
+    """Сколько ушло токенов по задачам и примерно рублей по ценам из .env."""
+    rows = session.execute(select(LlmRun.task, func.count(), func.sum(LlmRun.prompt_tokens), func.sum(LlmRun.cached_tokens),
+                                  func.sum(LlmRun.completion_tokens), func.sum(case((LlmRun.error.is_not(None), 1), else_=0)))
+                           .group_by(LlmRun.task)).all()
+    out: dict[str, Any] = {"tasks": {}, "rub": 0.0}
+    for task, calls, prompt, cached, completion, errors in rows:
+        prompt, cached, completion = prompt or 0, cached or 0, completion or 0
+        rub = ((prompt - cached) * settings.llm_price_in + cached * settings.llm_price_cached
+               + completion * settings.llm_price_out) / 1_000_000
+        out["tasks"][task] = {"calls": calls, "prompt": prompt, "cached": cached, "completion": completion,
+                              "errors": errors or 0, "rub": round(rub, 2)}
+        out["rub"] += rub
+    out["rub"] = round(out["rub"], 2)
+    return out

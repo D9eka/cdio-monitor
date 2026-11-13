@@ -243,14 +243,16 @@ def is_external_video(art: Artifact) -> bool:
     return "external_video" in (art.meta_json or {}) and recording_info(art) is not None
 
 
-def queue_copy(session: Session, folder: Artifact) -> dict:
-    """Попросить копию видео. Её же будет вызывать LLM на этапе 11, когда решит, что видео полезно."""
+def queue_copy(session: Session, folder: Artifact, by: str = "user", reason: str | None = None) -> dict:
+    """Попросить копию видео: с сайта (by="user") или нейронка, когда решила, что видео нужно курсу (by="llm")."""
     if not is_external_video(folder):
         raise ValueError("это не видео по ссылке")
     save = (folder.meta_json or {}).get("save") or {}
     if save.get("status") in ("queued", "saving", "done"):
         return save
-    save = {"status": "queued", "requested_at": datetime.now(UTC).isoformat()}
+    save = {"status": "queued", "requested_at": datetime.now(UTC).isoformat(), "by": by}
+    if reason:
+        save["reason"] = reason
     folder.meta_json = {**(folder.meta_json or {}), "save": save}
     return save
 

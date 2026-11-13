@@ -144,7 +144,7 @@ def test_schedule_edits_through_api(client):
 def test_today_and_digest(client):
     c, _ = client
     today = c.get("/api/today").json()
-    assert set(today) == {"now", "upcoming", "teachers", "day", "needs_login"}
+    assert set(today) == {"now", "upcoming", "teachers", "day", "needs_login", "check"}
     assert today["now"]["pairs_today"] + len(today["upcoming"]) >= 1  # пара через 3 часа: сегодня или завтра
     digest = c.get("/api/digest?days=3").json()
     assert set(digest) == {"days", "next_before"}

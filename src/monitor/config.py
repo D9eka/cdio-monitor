@@ -59,6 +59,17 @@ class Settings(BaseSettings):
     llm_base_url: str | None = None
     llm_api_key: str | None = None
     llm_model: str | None = None
+    # Рассуждения перед ответом (thinking у DeepSeek V4). Для разбора постов не нужны: дольше и дороже.
+    # false — выключить явно, пусто — как у модели по умолчанию (для провайдеров без этого параметра)
+    llm_thinking: bool | None = None
+    # Примерные цены, рублей за миллион токенов (deepseek-flash в часы пик: вход, вход из кэша, ответ) — для monitor llm cost
+    llm_price_in: float = 24.0
+    llm_price_cached: float = 0.5
+    llm_price_out: float = 96.0
+    # Сколько вызовов нейронки идёт одновременно
+    llm_parallel: int = 6
+    # Автообновление разбирает нейронкой новые посты и расшифровки (если задан ключ)
+    auto_llm: bool = True
 
     @field_validator("tesseract_cmd", "blobs_path", mode="before")
     @classmethod

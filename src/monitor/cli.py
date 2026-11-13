@@ -639,6 +639,115 @@ def transcribe(
                f"; {fmt_duration(stats.audio_seconds)} записи за {fmt_duration(stats.work_seconds)}")
 
 
+llm_app = typer.Typer(help="Нейронка: разбор постов и пар, задачи, что скачивать", no_args_is_help=True)
+app.add_typer(llm_app, name="llm")
+
+KIND_NAMES = {"assignment": "задание", "deadline": "срок", "material": "материал", "announcement": "объявление",
+              "question": "вопрос", "noise": "шум"}
+
+
+def _show_sample(sample: list[dict] | None) -> None:
+    if sample:
+        typer.echo("\nПример запроса (первый):\n" + sample[-1]["content"][:3000] + "\n")
+
+
+def _llm_report(stats, what: str) -> None:
+    if not stats.done and not stats.failed:
+        typer.echo(f"Нечего разбирать: все {what} уже разобраны")
+        return
+    line = f"Разобрано: {stats.done}"
+    if stats.skipped_noise:
+        line += f" (из них без нейронки, шум: {stats.skipped_noise})"
+    typer.echo(line + f"; задач найдено: {stats.tasks}" + (f"; видео в очередь копий: {stats.queued}" if stats.queued else ""))
+    if stats.kinds:
+        typer.echo("Классы: " + ", ".join(f"{KIND_NAMES.get(k, k)} {v}" for k, v in sorted(stats.kinds.items(), key=lambda x: -x[1])))
+    if stats.failed:
+        typer.secho(f"Ошибок: {stats.failed}. Повторятся при следующем запуске", fg=typer.colors.YELLOW)
+        for e in stats.errors[:5]:
+            typer.echo(f"  {e}")
+
+
+def _llm_setup():
+    from monitor.db import make_session_factory, upgrade_db
+    from monitor.llm import configured
+
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    settings = get_settings()
+    upgrade_db(settings.database_url)
+    return settings, make_session_factory(), configured(settings)
+
+
+@llm_app.command("posts")
+def llm_posts(
+    limit: int = typer.Option(0, help="Сколько постов разобрать; 0 — все неразобранные"),
+    days: int = typer.Option(0, help="Только посты за столько дней; 0 — все"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Показать, сколько уйдёт в нейронку, без вызовов"),
+) -> None:
+    """Разобрать посты: класс, курс, задания со сроками и шагами, какие видео сохранить."""
+    from monitor.processing.run import analyze_posts, dry_run_posts
+
+    settings, factory, ready = _llm_setup()
+    since = datetime.now(UTC) - timedelta(days=days) if days else None
+    if dry_run or not ready:
+        with factory() as session:
+            stats, sample = dry_run_posts(session, limit, since)
+        _show_sample(sample)
+        typer.echo(f"В нейронку уйдёт постов: {stats.done}, шум без нейронки: {stats.skipped_noise}; "
+                   f"примерно {stats.tokens_estimate:,} токенов".replace(",", " "))
+        if not ready:
+            _fail("Нейронка не настроена: впишите LLM_BASE_URL, LLM_API_KEY и LLM_MODEL в .env")
+        return
+
+    def progress(i: int, total: int) -> None:
+        if i % 25 == 0 or i == total:
+            typer.echo(f"  {i}/{total}", err=True)
+
+    _llm_report(asyncio.run(analyze_posts(factory, settings, limit=limit, since=since, progress=progress)), "посты")
+
+
+@llm_app.command("transcripts")
+def llm_transcripts(
+    limit: int = typer.Option(0, help="Сколько записей разобрать; 0 — все"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Показать, сколько уйдёт в нейронку, без вызовов"),
+) -> None:
+    """Найти задания, прозвучавшие на парах: окна вокруг слов-маркеров и конец пары."""
+    from monitor.processing.run import analyze_transcripts, dry_run_transcripts
+
+    settings, factory, ready = _llm_setup()
+    if dry_run or not ready:
+        with factory() as session:
+            stats, sample = dry_run_transcripts(session, limit)
+        _show_sample(sample)
+        typer.echo(f"Записей: {stats.done}; примерно {stats.tokens_estimate:,} токенов".replace(",", " "))
+        if not ready:
+            _fail("Нейронка не настроена: впишите LLM_BASE_URL, LLM_API_KEY и LLM_MODEL в .env")
+        return
+
+    def progress(i: int, total: int) -> None:
+        typer.echo(f"  {i}/{total}", err=True)
+
+    _llm_report(asyncio.run(analyze_transcripts(factory, settings, limit=limit, progress=progress)), "записи")
+
+
+@llm_app.command("cost")
+def llm_cost() -> None:
+    """Сколько токенов ушло на нейронку и примерно рублей (цены LLM_PRICE_* в .env)."""
+    from monitor.llm import usage
+
+    settings, factory, _ = _llm_setup()
+    with factory() as session:
+        u = usage(session, settings)
+    if not u["tasks"]:
+        typer.echo("Нейронку ещё не вызывали")
+        return
+    names = {"post": "посты", "transcript": "пары"}
+    for task, t in u["tasks"].items():
+        typer.echo(f"{names.get(task, task)}: вызовов {t['calls']}, вход {t['prompt']:,} (из кэша {t['cached']:,}), "
+                   f"ответ {t['completion']:,} токенов, ошибок {t['errors']}, ≈{t['rub']} ₽".replace(",", " "))
+    typer.echo(f"Всего ≈{u['rub']} ₽")
+
+
 tolk_app = typer.Typer(help="Контур.Толк: готовые расшифровки записей", no_args_is_help=True)
 app.add_typer(tolk_app, name="tolk")
 

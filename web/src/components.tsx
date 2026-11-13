@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, eventTime, fileUrl, type ArtifactInfo, type CalendarEvent, type Deadline, type Item, type Locator, type Pair } from "./api";
+import { api, eventTime, fileUrl, KIND_LABEL, type ArtifactInfo, type CalendarEvent, type Deadline, type Item, type Locator, type Pair, type Task } from "./api";
 import { UpdateCard } from "./cards";
 import { OriginButton, OriginalLink, RevisionHistory } from "./origin";
 import { dateTime, dayKey, dayLabel, duration, isoToLocalInput, localInputToIso, relative, size, time } from "./format";
@@ -132,7 +132,17 @@ const times = (n: number) => `${n} ${n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12
 export function ItemCard({ item, showCourse }: { item: Item; showCourse?: boolean }) {
   const [open, setOpen] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [showNoise, setShowNoise] = useState(false);
   const changed = (item.revisions ?? 1) > 1;
+  const a = item.analysis;
+  // Болтовню нейронка помечает «шум»: в ленте она свёрнута в строку
+  if (a?.kind === "noise" && !showNoise) {
+    return (
+      <button className="card card-noise muted small" onClick={() => setShowNoise(true)}>
+        {item.author ?? "сообщение"} · {dateTime(item.created_at)} · {(item.text || "без текста").slice(0, 80)}
+      </button>
+    );
+  }
   // Файлы прикреплены ниже: строка «Файлы: a.pdf, b.pdf» в тексте их только повторяет
   const full = item.files.length ? item.text.replace(/^Файлы: .*$\n?/m, "").trimEnd() : item.text;
   const long = full.length > 400;
@@ -141,7 +151,9 @@ export function ItemCard({ item, showCourse }: { item: Item; showCourse?: boolea
     <article className="card">
       <div className="card-head">
         <span className={`kind kind-${item.kind}`}>{item.kind}</span>
+        {a && a.kind !== "noise" && <span className={`badge badge-ai badge-${a.kind}`} title={a.summary ?? undefined}>{KIND_LABEL[a.kind]}</span>}
         {showCourse && <CourseTag course={item.course} />}
+        {a?.course_guessed && <span className="muted small" title="Канал общий, курс определила нейронка">курс угадан</span>}
         <span className="muted">
           {item.author ? `${item.author} · ` : ""}
           {dateTime(item.created_at)} · {item.source?.type === "telegram" ? "Telegram" : "eLearn"}
@@ -161,6 +173,15 @@ export function ItemCard({ item, showCourse }: { item: Item; showCourse?: boolea
         <OriginButton kind="item" id={item.id} />
       </div>
       {showHistory && <RevisionHistory id={item.id} />}
+      {a && a.tasks.length > 0 && (
+        <div className="small">
+          {a.tasks.map((id) => (
+            <Link key={id} to={`/tasks/${id}`} className="task-chip">
+              ☑ задача
+            </Link>
+          ))}
+        </div>
+      )}
       <div className="card-text">{text || <span className="muted">без текста</span>}</div>
       {long && (
         <button className="link" onClick={() => setOpen(!open)}>
@@ -264,7 +285,11 @@ export function PairCard({ pair, editable, onChange }: { pair: Pair; editable?: 
 export function DeadlineCard({ deadline, onClick }: { deadline: Deadline; onClick?: () => void }) {
   const soon = !deadline.passed && new Date(deadline.due_at).getTime() - Date.now() < 2 * 86400000;
   // Наша копия задания, если она есть; оригинал — отдельной кнопкой
-  const title = deadline.post_id ? (
+  const title = deadline.task_id ? (
+    <Link to={`/tasks/${deadline.task_id}`} onClick={(e) => e.stopPropagation()}>
+      {deadline.title}
+    </Link>
+  ) : deadline.post_id ? (
     <Link to={`/posts/${deadline.post_id}`} onClick={(e) => e.stopPropagation()}>
       {deadline.title}
     </Link>
@@ -287,6 +312,12 @@ export function DeadlineCard({ deadline, onClick }: { deadline: Deadline; onClic
           {title} <CourseTag course={deadline.course} />
           {deadline.post_id && <OriginalLink url={deadline.url} />}
           {deadline.manual && <span className="badge">вручную</span>}
+          {deadline.check && <span className="badge badge-check" title="Срок понят нейронкой неуверенно">проверь</span>}
+          {deadline.recording && (
+            <Link to={`/recordings/${deadline.recording.id}?t=${Math.floor(deadline.recording.t ?? 0)}`} onClick={(e) => e.stopPropagation()} className="small">
+              🎬 сказано на паре
+            </Link>
+          )}
           {deadline.status === "cancelled" && <span className="badge badge-cancelled">отменён</span>}
         </div>
         <div className="muted small">
@@ -386,5 +417,26 @@ export function Highlighted({ text, terms }: { text: string; terms: string[] }) 
     <>
       {text.split(re).map((p, i) => (i % 2 ? <mark key={i}>{p}</mark> : <span key={i}>{p}</span>))}
     </>
+  );
+}
+
+// Задача строкой: срок, курс, чек-лист; клик открывает карточку задачи
+export function TaskRow({ task, showCourse = true }: { task: Task; showCourse?: boolean }) {
+  const soon = task.deadline && !task.passed && new Date(task.deadline).getTime() - Date.now() < 2 * 86400000;
+  return (
+    <Link to={`/tasks/${task.id}`} className={`task-row task-${task.status} ${soon ? "deadline-soon" : ""} ${task.passed ? "deadline-passed" : ""}`}>
+      <span className="task-check">{task.status === "done" ? "✔" : task.status === "maybe" ? "?" : "☐"}</span>
+      <span className="task-body">
+        <span className="task-title">
+          {task.title} {showCourse && task.course && <span className="tag">{task.course.short}</span>}
+          {task.status === "maybe" && <span className="badge badge-check">возможно</span>}
+        </span>
+        <span className="muted small">
+          {task.deadline ? `до ${dayLabel(task.deadline).toLowerCase()}, ${time(task.deadline)} · ${relative(task.deadline)}` : "без срока"}
+          {task.steps_total > 0 && ` · шаги ${task.steps_done}/${task.steps_total}`}
+          {task.first_source?.kind === "recording" && " · с пары"}
+        </span>
+      </span>
+    </Link>
   );
 }
