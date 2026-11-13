@@ -8,6 +8,7 @@ function AccessAction({ a, onDone }: { a: Access; onDone: () => void }) {
   const [token, setToken] = useState("");
   const [login, setLogin] = useState(a.login);
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
   // Пока окно входа открыто, раз в 2 секунды смотрим, чем кончилось
   useEffect(() => {
     if (login.status !== "running") return;
@@ -29,6 +30,7 @@ function AccessAction({ a, onDone }: { a: Access; onDone: () => void }) {
           try {
             await api.setVkToken(token);
             setToken("");
+            setSaved(true);
             onDone();
           } catch (err) {
             setError((err as Error).message);
@@ -37,6 +39,7 @@ function AccessAction({ a, onDone }: { a: Access; onDone: () => void }) {
       >
         <input type="password" placeholder="Сервисный ключ" value={token} onChange={(e) => setToken(e.target.value)} required />
         <button type="submit">Сохранить</button>
+        {saved && <span className="st-ok small">ключ сохранён, ВК его принял</span>}
         {error && <span className="error small">{error}</span>}
       </form>
     );

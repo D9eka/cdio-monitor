@@ -223,6 +223,7 @@ export type SourceRow = {
   paused: boolean;
   url: string | null;
   syncing: { status: "running" | "done" | "failed"; items?: number; error?: string | null } | null;
+  note: string | null; // что источник не может забрать и почему
 };
 
 export type SourceType = {

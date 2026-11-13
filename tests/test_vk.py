@@ -161,3 +161,19 @@ def test_check_token_accepts_key_when_method_unavailable():
     unavailable = httpx.Response(200, json={"error": {"error_code": 1051, "error_msg": "Method is not available for this profile type"}})
     with httpx.Client(transport=httpx.MockTransport(lambda r: unavailable)) as http:
         assert vk.check_token("abc123", http) is None
+
+
+def test_wall_closed_for_service_key_keeps_videos(session):
+    src = source(session)
+
+    def handler(request):
+        method = request.url.path.rsplit("/", 1)[-1]
+        if method == "groups.getById":
+            return httpx.Response(200, json={"response": {"groups": [GROUP]}})
+        if method == "wall.get":
+            return httpx.Response(200, json={"error": {"error_code": 28, "error_msg": "access_token has expired"}})
+        return httpx.Response(200, json={"response": {"count": 2, "items": VIDEOS}})
+
+    status, (items, cursor) = fetch(session, src, httpx.MockTransport(handler))
+    assert status == Status.OK and [i.external_id for i in items] == ["video-123_456", "video-123_457"]
+    assert "expired" in cursor["wall_closed"]

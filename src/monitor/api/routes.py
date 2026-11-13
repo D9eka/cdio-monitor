@@ -485,7 +485,9 @@ def sources_status(session: Session = Depends(get_session)) -> dict:
                        "name": s.name, "status": s.last_status, "last_synced_at": _aware(s.last_synced_at),
                        "items": items.get(s.id, 0), "courses": courses, "topics": any(cs.filter_json for cs in s.course_links),
                        "origin": cfg.get("origin", "config"), "paused": bool(cfg.get("paused")),
-                       "url": _source_url(s), "syncing": SYNCING.get(s.id)})
+                       "url": _source_url(s), "syncing": SYNCING.get(s.id),
+                       "note": "Посты со стены не забираются: ВК отдаёт стену только после входа в аккаунт. Видео группы забираются."
+                       if (s.cursor or {}).get("wall_closed") else None})
     links = Counter((k, st) for k, st in session.execute(select(Link.kind, Link.status)))
     arts = list(session.scalars(select(Artifact).where(Artifact.kind != "folder")))
     files = Counter((a.external_key or "telegram:").split(":", 1)[0] + "|" + a.status for a in arts)

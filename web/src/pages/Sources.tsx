@@ -297,6 +297,7 @@ function SourceCard({ source, courses, onChange }: { source: SourceRow; courses:
           Telegram Desktop → чат → ⋮ → «Экспорт истории чата», формат JSON. Потом «Загрузить экспорт» и выберите папку экспорта.
         </p>
       )}
+      {source.note && <p className="muted small">{source.note}</p>}
       {msg && <p className="small">{msg}</p>}
     </div>
   );

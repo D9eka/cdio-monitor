@@ -36,6 +36,8 @@ PAGE = 100
 # Коды ошибок API: ключ неверный или отозван; группа закрыта или удалена
 AUTH_ERRORS = {5, 28}
 ACCESS_ERRORS = {15, 18, 30, 100, 203}
+# wall.get с сервисным ключом приложения VK ID: «access_token has expired» (28) или «доступ запрещён» (15)
+WALL_CLOSED = {15, 28}
 
 
 class Fields(BaseModel):
@@ -182,8 +184,16 @@ class VkConnector:
         last_post = cursor.get("last_post_id", 0)
         items: list[RawItem] = []
         offset, newest = 0, last_post
+        cursor.pop("wall_closed", None)
         while offset < MAX_POSTS:
-            page = await self.api.call("wall.get", owner_id=owner, count=PAGE, offset=offset)
+            try:
+                page = await self.api.call("wall.get", owner_id=owner, count=PAGE, offset=offset)
+            except VkError as exc:
+                if exc.code not in WALL_CLOSED:
+                    raise
+                # Стену ВК не отдаёт сервисным ключам приложений VK ID: остаются видео группы
+                cursor["wall_closed"] = str(exc)
+                break
             posts = page.get("items") or []
             fresh = [p for p in posts if p["id"] > last_post]
             items += [post_item(p, group) for p in fresh]
