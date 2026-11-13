@@ -92,6 +92,19 @@ def is_recording(art: Artifact) -> bool:
     return recording_info(art) is not None
 
 
+def recording_videos(session: Session, folder: Artifact) -> list[Artifact]:
+    """Видео записи в порядке для плеера и расшифровки: сначала то, где есть звук.
+
+    У BBB звук идёт с камерой (video-0, webcams), а демонстрация экрана (deskshare) беззвучная.
+    Есть ли звук, выясняет расшифровка и запоминает в meta.audio; до этого решает имя файла.
+    """
+    videos = [a for a in session.scalars(select(Artifact).where(Artifact.parent_id == folder.id, Artifact.kind == "video"))
+              if a.blob_id is not None and a.removed_at is None]
+    videos.sort(key=lambda a: ((a.meta_json or {}).get("audio") is False, not (a.title or "").startswith("video-0"),
+                               "deskshare" in (a.title or ""), a.title or ""))
+    return videos
+
+
 @dataclass
 class SyncStats:
     events: Counter = field(default_factory=Counter)

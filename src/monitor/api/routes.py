@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from monitor.api.deps import current_user, get_session
-from monitor.artifacts import is_recording, recording_info
+from monitor.artifacts import is_recording, recording_info, recording_videos
 from monitor.models import Artifact, ArtifactSource, Chunk, Course, Event, EventOverride, Item, Link, Source, User
 from monitor.pairs import Calendar, day_bounds, needs_login, today_block
 from monitor.schedule import BELLS, LOCAL_TZ, add_override, reevaluate
@@ -245,7 +245,7 @@ def recording(artifact_id: int, session: Session = Depends(get_session)) -> dict
         raise HTTPException(404, "Записи нет")
     _, courses = _maps(session)
     children = list(session.scalars(select(Artifact).where(Artifact.parent_id == folder.id)))
-    videos = sorted((a for a in children if a.kind == "video"), key=lambda a: (a.title != "video-0.m4v", a.title))
+    videos = recording_videos(session, folder)  # сначала видео со звуком: у BBB демонстрация экрана беззвучная
     slides, texts = [], {}
     for a in children:
         meta = a.meta_json or {}

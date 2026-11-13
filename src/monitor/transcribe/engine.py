@@ -39,9 +39,11 @@ def extract_audio(media: Path, wav_path: Path) -> float:
     import av
 
     frames = 0
-    with av.open(str(media)) as container, wave.open(str(wav_path), "wb") as out:
+    with av.open(str(media)) as container:
         if not container.streams.audio:
+            # Проверяем до открытия WAV: иначе wave при закрытии подменит ошибку на «# channels not specified»
             raise TranscribeError("в видео нет звука")
+    with av.open(str(media)) as container, wave.open(str(wav_path), "wb") as out:
         out.setnchannels(1)
         out.setsampwidth(2)
         out.setframerate(SAMPLE_RATE)
@@ -104,3 +106,14 @@ def find_whisper(settings: Settings) -> WhisperCpp | None:
         return None
     vad = settings.whisper_vad_model if settings.whisper_vad_model and settings.whisper_vad_model.exists() else None
     return WhisperCpp(cli, model, vad, threads=settings.whisper_threads)
+
+
+def has_audio(media: Path) -> bool | None:
+    """Есть ли в файле звуковая дорожка; None — файл не прочитался (решит сама расшифровка)."""
+    import av
+
+    try:
+        with av.open(str(media)) as container:
+            return bool(container.streams.audio)
+    except Exception:
+        return None

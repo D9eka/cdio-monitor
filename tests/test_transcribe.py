@@ -170,3 +170,34 @@ def test_parse_kontur_picks_longest_list():
     data = {"speakers": [{"start": 0, "name": "Кулемин"}],
             "phrases": [{"start": 1, "text": "раз"}, {"start": 2, "text": "два"}, {"start": 3, "text": "три"}]}
     assert [s.text for s in parse_kontur(data)] == ["раз", "два", "три"]
+
+
+def test_silent_screen_share_is_skipped(factory, settings, monkeypatch):
+    """У BBB звук в камере (webcams), демонстрация экрана (deskshare) беззвучная: её брать нельзя."""
+    import hashlib
+
+    import monitor.transcribe.run as run
+
+    store = BlobStore(settings.blobs_dir)
+    with factory() as s:
+        folder_art = Artifact(kind="folder", title="Пара", status="stored",
+                              meta_json={"recording": {"start": "2026-11-07T07:00:00+00:00"}})
+        s.add(folder_art)
+        s.flush()
+        for title, data in (("deskshare.mp4", b"screen"), ("webcams.mp4", b"camera")):
+            sha, path = store.put_bytes(data)
+            blob = Blob(sha256=sha, size=len(data), storage_path=str(path))
+            s.add(blob)
+            s.flush()
+            s.add(Artifact(kind="video", title=title, status="stored", blob_id=blob.id, parent_id=folder_art.id, meta_json={}))
+        s.commit()
+        fid = folder_art.id
+    camera = store.path_for(hashlib.sha256(b"camera").hexdigest())
+    monkeypatch.setattr(run, "has_audio", lambda path: path == camera)
+
+    engine = FakeEngine()
+    assert transcribe_pending(factory, settings.blobs_dir, engine).statuses == {"ok": 1}
+    assert engine.calls == [camera]
+    with factory() as s:
+        videos = {a.title: a.meta_json.get("audio") for a in s.scalars(select(Artifact).where(Artifact.parent_id == fid))}
+    assert videos == {"webcams.mp4": True, "deskshare.mp4": None}  # демонстрацию даже не пришлось открывать

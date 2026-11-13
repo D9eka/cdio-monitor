@@ -15,10 +15,10 @@ from datetime import datetime
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from monitor.artifacts import recording_info
+from monitor.artifacts import recording_info, recording_videos
 from monitor.models import Artifact, Blob, Chunk
 from monitor.storage import BlobStore
-from monitor.transcribe.engine import Segment, Transcriber
+from monitor.transcribe.engine import Segment, Transcriber, has_audio
 
 log = logging.getLogger(__name__)
 
@@ -107,12 +107,23 @@ def transcript_of(folder: Artifact) -> dict:
 # --- очередь ---
 
 
-def main_video(session: Session, folder: Artifact) -> Artifact | None:
-    """Видео, которое открывает плеер: у BBB это video-0 (камера со звуком), у Толка единственное."""
-    videos = [a for a in session.scalars(select(Artifact).where(Artifact.parent_id == folder.id, Artifact.kind == "video"))
-              if a.blob_id is not None and a.removed_at is None]
-    videos.sort(key=lambda a: (not (a.title or "").startswith("video-0"), a.title or ""))
-    return videos[0] if videos else None
+def main_video(session: Session, folder: Artifact, store: BlobStore | None = None) -> Artifact | None:
+    """Видео со звуком, по которому делается расшифровка (оно же первое в плеере).
+
+    С store проверяется, есть ли в файле звук, и ответ запоминается в meta.audio: у записей BBB
+    демонстрация экрана беззвучная, и брать её нельзя.
+    """
+    for video in recording_videos(session, folder):
+        meta = video.meta_json or {}
+        if store is not None and "audio" not in meta:
+            sha = session.get(Blob, video.blob_id).sha256
+            audio = has_audio(store.path_for(sha))
+            if audio is not None:
+                video.meta_json = {**meta, "audio": audio}
+                meta = video.meta_json
+        if meta.get("audio") is not False:
+            return video
+    return None
 
 
 def pending(session: Session, since: datetime | None = None, external: bool = False) -> list[int]:
@@ -159,7 +170,7 @@ def transcribe_pending(
             break
         with session_factory() as session:
             folder = session.get(Artifact, folder_id)
-            video = main_video(session, folder)
+            video = main_video(session, folder, store)
             if video is None:
                 mark_transcript(folder, "no_video")
                 session.commit()
