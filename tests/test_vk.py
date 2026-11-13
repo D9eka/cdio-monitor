@@ -126,3 +126,20 @@ def test_repeat_sync_no_duplicates(session):
     _, (items2, cursor2) = fetch(session, src, api(), src.cursor)
     store_batch(session, src, items2, cursor2)
     assert len(session.scalars(select(Item)).all()) == 6
+
+
+def test_video_info_via_api_like_ytdlp():
+    def handler(request):
+        params = parse_qs(request.content.decode())
+        assert params["videos"] == ["-123_456"]
+        return httpx.Response(200, json={"response": {
+            "items": [{"owner_id": -123, "id": 456, "title": "Лекция 5", "duration": 5400, "date": 1762900000,
+                       "description": "Онтологии", "image": [{"width": 320, "url": "https://i/s.jpg"},
+                                                             {"width": 1280, "url": "https://i/b.jpg"}]}],
+            "groups": [{"id": 123, "name": "Системная инженерия УрФУ"}]}})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        info = vk.video_info("https://vkvideo.ru/video-123_456", "t", http)
+    assert info["id"] == "-123_456" and info["extractor_key"] == "VK" and info["uploader"] == "Системная инженерия УрФУ"
+    assert info["thumbnail"] == "https://i/b.jpg" and info["upload_date"] == "20251111" and info["duration"] == 5400
+    assert vk.video_info("https://youtube.com/watch?v=x", "t") is None

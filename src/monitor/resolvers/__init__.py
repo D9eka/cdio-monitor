@@ -38,6 +38,11 @@ class ResolveReport:
     stats: SyncStats = field(default_factory=SyncStats)
 
 
+def _network(exc: Exception) -> bool:
+    text = f"{type(exc).__name__} {exc}".lower()
+    return any(w in text for w in ("timed out", "timeout", "сайт не ответил", "connecterror", "connection reset"))
+
+
 async def resolve_links(
     kind: str,
     session_factory: sessionmaker[Session],
@@ -94,7 +99,11 @@ async def resolve_links(
                     _close(ArtifactSync(session, settings, report.stats), session, link)
                 except Exception as exc:
                     session.rollback()
-                    log.exception("Ошибка раскрытия ссылки %s", url)
+                    if _network(exc):
+                        # Сайт не ответил: повторится при следующем прогоне, трейс в журнале не нужен
+                        log.warning("Ссылка %s: сайт не ответил (%s)", url, str(exc)[:200])
+                    else:
+                        log.exception("Ошибка раскрытия ссылки %s", url)
                     link = session.get(Link, link_id)
                     link.status, link.error = "failed", f"{type(exc).__name__}: {exc}"
                     report.errors.append(f"{url}: {link.error}")

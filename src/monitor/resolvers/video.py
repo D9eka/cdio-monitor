@@ -105,7 +105,14 @@ def _short(exc: Exception) -> str:
 
 @asynccontextmanager
 async def open_resolver(settings, session, transport=None, retry_delay: float = 2.0, extract: Extract | None = None):
-    extract = extract or ytdlp_info
+    if extract is None:
+        from monitor.connectors.vk import video_info, vk_token
+
+        token = vk_token(session, settings)
+
+        def extract(url: str) -> dict:
+            # Видео ВК — сначала через API по ключу ВК: само VK Видео из этой сети часто не отвечает
+            return (token and video_info(url, token)) or ytdlp_info(url)
     async with httpx.AsyncClient(transport=transport, timeout=60, follow_redirects=True) as http:
         src = HttpSource(http, retry_delay=retry_delay)
 

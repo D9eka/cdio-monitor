@@ -153,6 +153,7 @@ async def analyze(session: Session, llm: Llm, folder: Artifact) -> dict:
                               artifact_id=folder.id, locator={"t": round(out.t, 1)})
             found.append({"t": round(out.t, 1), "title": out.title, "task_id": task.id,
                           "confidence": out.confidence, "quote": out.quote[:300]})
+        session.commit()  # до следующего вызова нейронки база свободна
     found.sort(key=lambda f: f["t"])
     _save_llm(folder, t, found)
     session.flush()

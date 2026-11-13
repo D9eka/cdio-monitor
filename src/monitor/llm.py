@@ -69,50 +69,52 @@ class Llm:
         found = self.cached(session, task, version, messages, schema)
         if found is not None:
             return found
-        key = self.key(task, version, messages)
-        run = session.scalar(select(LlmRun).where(LlmRun.key == key))
-        if run is None:
-            run = LlmRun(key=key, task=task, model=self.model, request_json=messages)
-            session.add(run)
-        run.prompt_tokens = run.cached_tokens = run.completion_tokens = 0
+        # Пока ждём ответ модели (секунды), в базе ничего не меняем: иначе открытая запись держит SQLite,
+        # и остальные задачи автообновления получают «database is locked». Итог пишется после ответа
+        usage = {"prompt_tokens": 0, "cached_tokens": 0, "completion_tokens": 0}
         started = time.monotonic()
         dialog = list(messages)
-        error = None
+        result, error = None, None
         try:
-            for attempt in range(2):
-                text = await self._complete(run, dialog)
+            for _ in range(2):
+                text = await self._complete(usage, dialog)
                 try:
                     result = schema.model_validate(json.loads(text))
+                    error = None
+                    break
                 except (json.JSONDecodeError, ValidationError) as exc:
                     error = f"ответ не по схеме: {str(exc)[:800]}"
                     dialog += [{"role": "assistant", "content": text},
                                {"role": "user", "content": f"Ответ не по схеме: {str(exc)[:800]}\n"
                                                            "Верни исправленный ответ: только JSON по той же схеме."}]
-                    continue
-                run.response_json, run.error = result.model_dump(mode="json"), None
-                return result
-            run.response_json, run.error = None, error
-            raise LlmError(error)
-        except LlmError:
-            raise
         except Exception as exc:
-            run.response_json, run.error = None, f"{type(exc).__name__}: {exc}"[:1000]
-            raise LlmError(run.error) from exc
-        finally:
-            run.took_s = round(time.monotonic() - started, 2)
-            session.flush()
+            error = f"{type(exc).__name__}: {exc}"[:1000]
+        key = self.key(task, version, messages)
+        run = session.scalar(select(LlmRun).where(LlmRun.key == key))
+        if run is None:
+            run = LlmRun(key=key, task=task, model=self.model, request_json=messages)
+            session.add(run)
+        run.prompt_tokens, run.cached_tokens, run.completion_tokens = (
+            usage["prompt_tokens"], usage["cached_tokens"], usage["completion_tokens"])
+        run.took_s = round(time.monotonic() - started, 2)
+        run.response_json = result.model_dump(mode="json") if result is not None else None
+        run.error = error
+        session.flush()
+        if result is None:
+            raise LlmError(error)
+        return result
 
-    async def _complete(self, run: LlmRun, dialog: list[dict]) -> str:
+    async def _complete(self, usage: dict, dialog: list[dict]) -> str:
         resp = await self.client.chat.completions.create(
             model=self.model, messages=dialog, temperature=0, response_format={"type": "json_object"}, **self.extra)
-        usage = getattr(resp, "usage", None)
-        if usage is not None:
-            run.prompt_tokens += usage.prompt_tokens or 0
-            run.completion_tokens += usage.completion_tokens or 0
+        u = getattr(resp, "usage", None)
+        if u is not None:
+            usage["prompt_tokens"] += u.prompt_tokens or 0
+            usage["completion_tokens"] += u.completion_tokens or 0
             # DeepSeek: prompt_cache_hit_tokens; OpenAI: prompt_tokens_details.cached_tokens
-            details = getattr(usage, "prompt_tokens_details", None)
-            run.cached_tokens += (getattr(usage, "prompt_cache_hit_tokens", None)
-                                  or (getattr(details, "cached_tokens", None) if details else None) or 0)
+            details = getattr(u, "prompt_tokens_details", None)
+            usage["cached_tokens"] += (getattr(u, "prompt_cache_hit_tokens", None)
+                                       or (getattr(details, "cached_tokens", None) if details else None) or 0)
         return resp.choices[0].message.content or ""
 
 

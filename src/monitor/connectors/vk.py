@@ -215,6 +215,41 @@ class VkConnector:
                 "url": f"https://vk.com/{g.get('screen_name') or 'club' + str(g.get('id'))}"}
 
 
+_VIDEO_RE = re.compile(r"(?:video|clip)(-?\d+)_(\d+)")
+
+
+def video_info(url: str, token: str, http: httpx.Client | None = None) -> dict | None:
+    """Сведения о видео ВК через API (в том же виде, что у yt-dlp): VK Видео бывает недоступно из сети,
+    а api.vk.com отвечает. None — не видео ВК или API его не отдал (тогда пробуем yt-dlp)."""
+    m = _VIDEO_RE.search(url)
+    if not m or not token:
+        return None
+    owner, vid = m.group(1), m.group(2)
+    own = http is None
+    http = http or httpx.Client(timeout=30)
+    try:
+        resp = http.post(f"{API}/video.get", data={"videos": f"{owner}_{vid}", "extended": 1,
+                                                   "access_token": token, "v": VERSION})
+        data = resp.json()
+    except (httpx.HTTPError, ValueError):
+        return None
+    finally:
+        if own:
+            http.close()
+    items = (data.get("response") or {}).get("items") or []
+    if not items:
+        return None
+    v = items[0]
+    groups = {-g["id"]: g.get("name") for g in (data["response"].get("groups") or [])}
+    images = sorted(v.get("image") or [], key=lambda i: i.get("width", 0))
+    date = datetime.fromtimestamp(v["date"], UTC).strftime("%Y%m%d") if v.get("date") else None
+    return {"id": f"{v['owner_id']}_{v['id']}", "extractor_key": "VK", "title": v.get("title"),
+            "description": v.get("description"), "duration": v.get("duration"), "upload_date": date,
+            "uploader": groups.get(v.get("owner_id")), "webpage_url": f"https://vk.com/video{v['owner_id']}_{v['id']}",
+            "thumbnail": images[-1]["url"] if images else None, "subtitles": {}, "automatic_captions": {},
+            "language": None}
+
+
 def vk_token(session: Session | None, settings: Settings) -> str | None:
     if session is not None and settings.secret_key:
         from monitor.secrets import get_secret
