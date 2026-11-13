@@ -23,6 +23,7 @@ router = APIRouter(prefix="/api")
 
 ITEM_KINDS = {"assign": "задание", "post": "объявление", "page": "страница", "url": "ссылка", "label": "курс", "section": "курс"}
 STATUSES = ("active", "archive", "ignore")
+PAST_DAYS = 120  # сколько дней прошедших пар показывать в расписании курса
 
 
 # --- общее ---
@@ -152,13 +153,14 @@ def courses_list(session: Session = Depends(get_session)) -> list[dict]:
 
 @router.get("/courses/{course_id}")
 def course_detail(course_id: int, session: Session = Depends(get_session), user: User = Depends(current_user)) -> dict:
-    """Курс и его расписание: пары и сроки за 4 недели назад и вперёд. У прошедших пар — запись и сводка."""
+    """Курс и его расписание: прошедшие пары за семестр (с записью и сводкой) и 4 недели вперёд."""
     course = session.get(Course, course_id)
     if course is None:
         raise HTTPException(404, "Курса нет")
     now = datetime.now(UTC)
     today_start, _ = day_bounds(now)
-    cal = Calendar(session, user, today_start - timedelta(days=28), today_start + timedelta(days=29), course_id=course_id)
+    # Назад — весь семестр: у прошедших пар записи и расшифровки; вперёд — 4 недели
+    cal = Calendar(session, user, today_start - timedelta(days=PAST_DAYS), today_start + timedelta(days=29), course_id=course_id)
     recordings = [a for a in session.scalars(
         select(Artifact).where(Artifact.course_id == course_id, Artifact.kind == "folder").order_by(Artifact.modified_at.desc()))
         if is_recording(a)]

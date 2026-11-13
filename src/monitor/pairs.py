@@ -85,6 +85,8 @@ class Calendar:
         end = row["ends_at"] or row["starts_at"] + timedelta(minutes=90)
         hits = [a for start, a in self.recordings().get(row["course_id"], [])
                 if row["starts_at"] - EARLY_RECORDING <= start <= end]
+        # Пару иногда пишут сразу в двух местах (Толк и BBB): лучше та запись, у которой есть расшифровка
+        hits.sort(key=lambda a: ((recording_info(a) or {}).get("transcript") or {}).get("status") != "ok")
         return hits[0] if hits else None
 
     def cards(self) -> list[dict]:

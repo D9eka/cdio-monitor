@@ -197,3 +197,15 @@ def test_needs_login(db):
     session, _, user = db
     source(session, user).last_status = "auth_expired"
     assert needs_login(session) == [{"type": "elearn", "name": "elearn 1", "command": "monitor elearn login"}]
+
+
+def test_recording_with_transcript_is_preferred(db):
+    session, _, user = db
+    start = NOW - timedelta(days=1)
+    pair(session, user, start)
+    recording(session, "psi", start)  # Толк без расшифровки
+    with_text = recording(session, "psi", start + timedelta(minutes=17))
+    with_text.meta_json = {"recording": {**with_text.meta_json["recording"], "transcript": {"status": "ok"}}}
+    session.flush()
+    cal = Calendar(session, user, start - timedelta(hours=1), NOW)
+    assert cal.pair(cal.pairs[0], NOW)["recording"]["id"] == with_text.id
