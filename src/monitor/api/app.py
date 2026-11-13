@@ -12,6 +12,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import OperationalError
 
 from monitor.api import documents, files, origin, posts, routes, sources, sync, tasks
 
@@ -38,6 +39,14 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Монитор", lifespan=lifespan)
+
+
+@app.exception_handler(OperationalError)
+def database_busy(request, exc: OperationalError):
+    # Автообновление пишет в SQLite: если запись затянулась дольше ожидания, говорим это, а не «Internal Server Error»
+    if "locked" in str(exc).lower():
+        return JSONResponse({"detail": "База занята автообновлением. Повторите через минуту"}, status_code=503)
+    raise exc
 app.include_router(routes.router)
 app.include_router(files.router)
 app.include_router(sync.router)

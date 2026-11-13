@@ -102,7 +102,7 @@ def text_hash(item: Item) -> str:
 
 def pending(session: Session, limit: int = 0, since: datetime | None = None) -> list[Item]:
     """Последние версии постов, которые ещё не разобраны или изменились; новые первыми не важно — по времени."""
-    q = select(Item).join(Source).where(Source.type.in_(["telegram", "elearn"]))
+    q = select(Item)  # посты любого источника: Telegram, eLearn, ВК и те, что появятся
     if since is not None:
         q = q.where(Item.created_at >= since)
     # Архивные и игнорируемые курсы не разбираем: их задания не нужны в напоминаниях (концепт 6.10)
@@ -163,7 +163,9 @@ def build_messages(session: Session, item: Item, courses: list[Course], index: C
     source = session.get(Source, item.source_id)
     course_id = mapped_course(item)
     course = session.get(Course, course_id) if course_id else None
-    lines = [f"Источник: {'eLearn, страница курса' if source.type == 'elearn' else 'Telegram, чат ' + source.name}",
+    where = {"elearn": "eLearn, страница курса", "telegram": f"Telegram, чат {source.name}",
+             "vk": f"ВКонтакте, группа {source.name}"}.get(source.type, f"{source.type}: {source.name}")
+    lines = [f"Источник: {where}",
              f"Дата поста: {_when(item.created_at)}",
              f"Текущий семестр начался: {semester_start(datetime.now(UTC)):%Y-%m-%d}"]
     teacher = index.teacher_course(item.author)
