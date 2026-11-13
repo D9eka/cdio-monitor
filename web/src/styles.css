@@ -291,3 +291,22 @@ mark { background: color-mix(in srgb, #facc15 55%, transparent); color: inherit;
 @media (max-width: 600px) {
   .origin-panel { position: fixed; left: 12px; right: 12px; top: auto; bottom: 12px; width: auto; max-height: 55vh; }
 }
+
+/* --- полная копия поста, папка, кнопка оригинала --- */
+.original { font-size: 0.78rem; padding: 0 0.45em; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); white-space: nowrap; }
+.original:hover { color: var(--accent); border-color: var(--accent); text-decoration: none; }
+.original-big { font-size: 0.9rem; }
+.post-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 16px 0 6px; }
+.post-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+.post-body { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; line-height: 1.55; overflow-wrap: anywhere; }
+.post-body h3 { color: var(--text); margin-top: 0; font-size: 1.1rem; }
+.post-body h3::first-letter { text-transform: none; }
+.post-body img { max-width: 100%; height: auto; border-radius: 8px; }
+.post-body table { border-collapse: collapse; margin: 8px 0; }
+.post-body td, .post-body th { border: 1px solid var(--line); padding: 4px 8px; }
+.post-body blockquote { margin: 6px 0; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
+.post-body pre, .post-body code { background: color-mix(in srgb, var(--line) 50%, transparent); border-radius: 4px; padding: 0 3px; }
+.post-body a[data-local] { border-bottom: 1px dashed var(--accent); }
+.post-body a[data-local]::after { content: " ●"; font-size: 0.6em; vertical-align: super; color: var(--ok); }
+.post-link { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.folder-path { margin-top: 14px; }

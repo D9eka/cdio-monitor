@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from monitor.connectors.base import RawAttachment, RawItem
 from monitor.links import classify, extract_urls
+from monitor.normalize.html import sanitize_html
 from monitor.models import Artifact, ArtifactSource, CourseSource, Item, Link, Source, utcnow
 
 _IN_BATCH = 500
@@ -33,6 +34,7 @@ def save_items(session: Session, source: Source, raw_items: list[RawItem]) -> In
 
     known = _existing_ids(session, source.id, [r.external_id for r in raw_items])
     course_for = course_resolver(session, source.id)
+    enrich(session, source, [r for r in raw_items if r.external_id in known], stats)
 
     fresh: list[tuple[Item, RawItem]] = []
     for raw in raw_items:
@@ -50,6 +52,7 @@ def save_items(session: Session, source: Source, raw_items: list[RawItem]) -> In
             author=raw.author,
             author_id=raw.author_id,
             text=raw.text,
+            html=sanitize_html(raw.html),
             url=raw.url,
             created_at=raw.created_at,
             reply_to_external_id=raw.reply_to_external_id,
@@ -83,6 +86,26 @@ def save_items(session: Session, source: Source, raw_items: list[RawItem]) -> In
 
     session.flush()
     return stats
+
+
+def enrich(session: Session, source: Source, raw_items: list[RawItem], stats: IngestStats) -> None:
+    """Дописывает к уже сохранённым записям то, чего у них не было: разметку и ссылки (картинки из текста).
+
+    Это не новая версия: текст тот же, просто раньше мы сохраняли из него меньше (или строили разметку иначе).
+    """
+    for i in range(0, len(raw_items), _IN_BATCH):
+        batch = {r.external_id: r for r in raw_items[i : i + _IN_BATCH]}
+        for item in session.scalars(select(Item).where(Item.source_id == source.id, Item.external_id.in_(batch))):
+            raw = batch[item.external_id]
+            # Разметка выводится из того же сообщения, поэтому её можно пересобрать, если мы стали строить её иначе
+            html = sanitize_html(raw.html)
+            if html and item.html != html:
+                item.html = html
+            have = {link.url for link in item.links}
+            for url in extract_urls(raw.text, raw.extra_urls):
+                if url not in have:
+                    item.links.append(Link(url=url, kind=classify(url)))
+                    stats.links += 1
 
 
 def store_batch(session: Session, source: Source, raw_items: list[RawItem], cursor: dict) -> IngestStats:

@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from monitor.api import documents, files, origin, routes, sync
+from monitor.api import documents, files, origin, posts, routes, sync
 
 # Жёстко, не настройкой: без входа сайт не должен быть доступен из сети
 HOST = "127.0.0.1"
@@ -43,6 +43,7 @@ app.include_router(files.router)
 app.include_router(sync.router)
 app.include_router(documents.router)
 app.include_router(origin.router)
+app.include_router(posts.router)
 
 
 @app.get("/health")
@@ -65,4 +66,5 @@ def spa(path: str):
     index = WEB_DIST / "index.html"
     if not index.exists():
         return JSONResponse({"detail": "Фронтенд не собран: cd web && npm install && npm run build"}, status_code=503)
-    return FileResponse(index)
+    # Без кэша: после пересборки страница должна сразу взять новые assets (их имена меняются при каждой сборке)
+    return FileResponse(index, headers={"Cache-Control": "no-cache"})

@@ -154,6 +154,8 @@ class Item(Base):
     author: Mapped[str | None] = mapped_column(String(255))
     author_id: Mapped[str | None] = mapped_column(String(64))
     text: Mapped[str | None] = mapped_column(Text)
+    # Очищенная разметка поста (абзацы, списки, ссылки, картинки) для полной копии на сайте; text — то же без разметки
+    html: Mapped[str | None] = mapped_column(Text)
     url: Mapped[str | None] = mapped_column(String(1024))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     reply_to_external_id: Mapped[str | None] = mapped_column(String(255))

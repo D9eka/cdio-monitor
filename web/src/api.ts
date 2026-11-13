@@ -73,6 +73,7 @@ export type Deadline = {
   edited: boolean;
   passed: boolean;
   moved_from: string | null;
+  post_id: number | null; // наша копия задания, откуда срок
 };
 
 export type CalendarEvent = Pair | Deadline;
@@ -97,7 +98,7 @@ export type Card = {
   updated?: boolean;
   files?: { id: number; title: string; size: number | null }[];
   links?: { url: string; kind: string }[];
-  target?: { type: "recording"; id: number } | { type: "url"; url: string | null };
+  target?: { type: "recording"; id: number } | { type: "post"; id: number; url: string | null } | { type: "url"; url: string | null };
 };
 
 export type DigestDay = { day: string; count: number; groups: { course: CourseRef | null; cards: Card[] }[] };
@@ -200,6 +201,8 @@ export const api = {
   sources: () => request<SourcesStatus>("/api/sources"),
   syncStatus: () => request<{ enabled: boolean; jobs: SyncJob[] }>("/api/sync"),
   syncNow: () => post<{ ok: boolean }>("/api/sync"),
+  post: (id: number) => request<Post>(`/api/items/${id}`),
+  folder: (id: number) => request<Folder>(`/api/folders/${id}`),
   itemHistory: (id: number) => request<ItemHistory>(`/api/items/${id}/history`),
   itemOrigin: (id: number) => request<ItemOrigin>(`/api/items/${id}/origin`),
   artifactOrigin: (id: number) => request<ArtifactOrigin>(`/api/artifacts/${id}/origin`),
@@ -286,4 +289,18 @@ export type ArtifactOrigin = {
   history: { kind: string; at: string; details: Record<string, unknown> }[];
   external_url: string | null;
   removed_at: string | null;
+};
+
+export type Post = Omit<Item, "links"> & {
+  revisions: number;
+  html: string | null; // очищенная разметка, ссылки уже ведут на наши копии
+  links: { url: string; kind: string; status: string; local: { href: string; kind: string; title: string | null } | null }[];
+};
+
+export type Folder = ArtifactInfo & {
+  recording: boolean;
+  external_url: string | null;
+  path: { id: number; title: string | null }[];
+  folders: (ArtifactInfo & { count: number })[];
+  files: ArtifactInfo[];
 };

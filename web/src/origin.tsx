@@ -214,3 +214,33 @@ export function RevisionHistory({ id }: { id: number }) {
     </div>
   );
 }
+
+// Куда ведёт оригинал: подпись по адресу, без знания источников в остальном коде
+const ORIGINAL: [RegExp, string][] = [
+  [/elearn\./, "eLearn"],
+  [/(^|\.)t\.me$|telegram/, "Telegram"],
+  [/bbb/, "BBB"],
+  [/ktalk|kontur/, "Контур.Толк"],
+  [/disk\.yandex|yadi\.sk/, "Яндекс.Диск"],
+  [/urfu\.ru/, "УрФУ"],
+];
+
+export function originalName(url: string): string {
+  let host = "";
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    return "источник";
+  }
+  return ORIGINAL.find(([re]) => re.test(host))?.[1] ?? host;
+}
+
+// Кнопка перехода на оригинал: наша копия открывается на сайте, а это — то же место в источнике
+export function OriginalLink({ url, big = false }: { url: string | null | undefined; big?: boolean }) {
+  if (!url) return null;
+  return (
+    <a className={big ? "button-link original-big" : "original"} href={url} target="_blank" rel="noreferrer" title={url}>
+      ↗ {big ? `Открыть оригинал в ${originalName(url)}` : originalName(url)}
+    </a>
+  );
+}

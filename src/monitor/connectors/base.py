@@ -31,6 +31,7 @@ class RawItem:
     external_id: str
     created_at: datetime
     text: str | None = None
+    html: str | None = None  # разметка поста, если источник её даёт; очищается при сохранении
     author: str | None = None
     author_id: str | None = None
     url: str | None = None

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { api, fileUrl, type Transcript } from "../api";
 import { CourseTag, Highlighted, Loading, useLoad } from "../components";
-import { OriginButton } from "../origin";
+import { OriginButton, OriginalLink } from "../origin";
 import { clock, day, duration } from "../format";
 
 export default function RecordingPage() {
@@ -30,14 +30,8 @@ export default function RecordingPage() {
       <h2>{data.title}</h2>
       <div className="muted rec-head">
         <CourseTag course={data.course} /> {data.start && day(data.start)} · {duration(data.duration_s)}
-        {data.playback && (
-          <>
-            {" · "}
-            <a href={data.playback} target="_blank" rel="noreferrer">
-              оригинал
-            </a>
-          </>
-        )}{" "}
+        {data.playback && " · "}
+        <OriginalLink url={data.playback} />{" "}
         <OriginButton kind="artifact" id={data.id} />
       </div>
       {current ? (

@@ -172,17 +172,17 @@ def build_cards(session: Session, start: datetime, end: datetime, course_id: int
         elif src and src.type == "elearn" and prefix == "post" and within(at):
             title, _, body = (item.text or "").partition("\n\n")
             cards.append(_card("announcement", at, by_id.get(item.course_id), title.strip() or "Объявление",
-                               text=body.strip()[:400], author=item.author, target={"type": "url", "url": item.url}))
+                               text=body.strip()[:400], author=item.author, target={"type": "post", "id": item.id, "url": item.url}))
         elif src and src.type == "telegram" and within(at):
             alert = is_alert(item.text, item.course_id, index)
             teacher_course = index.teacher_course(item.author)
             if alert:
                 cards.append(_card("alert", at, by_id.get(alert[0]), _short(item.text, 200),
                                    courses=[course_ref(by_id[c]) for c in alert], author=item.author,
-                                   links=_links(item), target={"type": "url", "url": item.url}))
+                                   links=_links(item), target={"type": "post", "id": item.id, "url": item.url}))
             elif teacher_course is not None:
                 cards.append(_card("teacher_message", at, by_id.get(teacher_course), _short(item.text, 300),
-                                   author=item.author, target={"type": "url", "url": item.url}))
+                                   author=item.author, target={"type": "post", "id": item.id, "url": item.url}))
 
     if course_id is not None:
         cards = [c for c in cards if (c["course"] and c["course"]["id"] == course_id)
@@ -200,7 +200,7 @@ def _assignment(item: Item, previous: Item | None, course: Course | None, at: da
     due_iso = datetime.fromtimestamp(due, UTC).isoformat() if due else None
     name = meta.get("name") or (item.text or "").split("\n", 1)[0]
     if previous is None:
-        return _card("assignment", at, course, name, due=due_iso, target={"type": "url", "url": item.url})
+        return _card("assignment", at, course, name, due=due_iso, target={"type": "post", "id": item.id, "url": item.url})
     prev_due = ((previous.raw_json or {}).get("elearn") or {}).get("duedate")
     changes = []
     if prev_due != due:
@@ -209,7 +209,7 @@ def _assignment(item: Item, previous: Item | None, course: Course | None, at: da
     if (previous.text or "") != (item.text or "") and not changes:
         changes.append({"field": "описание"})
     return _card("assignment_changed", at, course, name, due=due_iso, changes=changes,
-                 target={"type": "url", "url": item.url})
+                 target={"type": "post", "id": item.id, "url": item.url})
 
 
 def _short(text: str | None, limit: int) -> str:

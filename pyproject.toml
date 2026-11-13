@@ -24,6 +24,7 @@ dependencies = [
     "python-pptx>=1.0.2",
     "openpyxl>=3.1.5",
     "av>=19.0.2",
+    "nh3>=0.3.7",
 ]
 
 [project.scripts]

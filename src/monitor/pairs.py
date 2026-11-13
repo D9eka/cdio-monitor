@@ -130,6 +130,7 @@ class Calendar:
         return {
             "id": row["id"], "kind": "deadline", "title": row["title"], "due_at": row["starts_at"],
             "course": course_ref(self.courses.get(row["course_id"])), "url": meta.get("url"),
+            "post_id": meta.get("item_id"),  # наша копия задания, откуда срок
             "status": row["status"], "manual": row["manual"], "edited": bool(row["overrides"]),
             "passed": row["starts_at"] <= now, "moved_from": history[-1]["was"] if history else None,
         }

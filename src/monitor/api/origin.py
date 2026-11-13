@@ -136,7 +136,7 @@ def artifact_origin(artifact_id: int, session: Session = Depends(get_session)) -
         "path": path,
         "copies": copies,
         "history": events,
-        "external_url": meta.get("url") or meta.get("playback"),  # страница в источнике, если известна
+        "external_url": meta.get("url") or meta.get("public_url") or meta.get("playback"),  # страница в источнике
         "removed_at": _aware(art.removed_at),
     }
 

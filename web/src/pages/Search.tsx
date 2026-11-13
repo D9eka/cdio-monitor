@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, type CourseSummary, type SearchHit } from "../api";
 import { CourseTag, Loading, Snippet, locatorAnchor, locatorLabel } from "../components";
-import { OriginButton } from "../origin";
+import { OriginButton, OriginalLink } from "../origin";
 import { clock, dateTime } from "../format";
 
 const TYPE: Record<SearchHit["type"], string> = { document: "📄", slide: "🎬", transcript: "🎙", item: "💬" };
@@ -68,6 +68,7 @@ function hitLink(h: SearchHit, q: string): { to?: string; href?: string } {
   if ((h.type === "slide" || h.type === "transcript") && h.extra.recording_id)
     return { to: `/recordings/${h.extra.recording_id}${h.locator?.t != null ? `?t=${Math.floor(h.locator.t)}` : ""}` };
   if (h.type === "document") return { to: `/documents/${h.id}?q=${encodeURIComponent(q)}#${locatorAnchor(h.locator)}` };
+  if (h.type === "item") return { to: `/posts/${h.id}` }; // наша копия поста, оригинал — кнопкой
   return h.extra.url ? { href: h.extra.url } : {};
 }
 
@@ -98,6 +99,7 @@ function ResultCard({ hit, q }: { hit: SearchHit; q: string }) {
         <strong>{title}</strong>
         {hit.course && <CourseTag course={hit.course} />}
         <OriginButton kind={hit.type === "item" ? "item" : "artifact"} id={hit.id} />
+        {hit.type === "item" && <OriginalLink url={hit.extra.url} />}
       </div>
       {where.length > 0 && <div className="muted small">{where.join(" · ")}</div>}
       <div className="search-snippet">

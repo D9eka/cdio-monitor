@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
+from html import escape
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -107,6 +108,8 @@ class ElearnConnector:
             external_id=f"assign:{a['id']}:{a.get('timemodified', 0)}",
             created_at=_ts(a.get("timemodified")),
             text="\n".join(lines) + (f"\n\n{body}" if body else ""),
+            # Файлы задания показываются вложениями ниже — в шапке разметки их строка не нужна
+            html=_lines_html([line for line in lines if not line.startswith("Файлы: ")]) + (a.get("intro") or ""),
             url=f"{self.client.base_url}/mod/assign/view.php?id={a['cmid']}",
             thread_id=f"mod:{a['cmid']}",
             extra_urls=urls,
@@ -127,6 +130,7 @@ class ElearnConnector:
                         external_id=f"post:{d['id']}:{changed}",
                         created_at=_ts(d.get("created") or changed),
                         text=f"{d.get('subject') or d.get('name') or ''}\n\n{body}".strip(),
+                        html=_lines_html([d.get("subject") or d.get("name") or ""]) + (d.get("message") or ""),
                         author=d.get("userfullname"),
                         author_id=str(d["userid"]) if d.get("userid") else None,
                         url=f"{self.client.base_url}/mod/forum/discuss.php?d={d['discussion']}",
@@ -144,6 +148,7 @@ class ElearnConnector:
             external_id=f"page:{p['id']}:{p.get('timemodified', 0)}",
             created_at=_ts(p.get("timemodified")),
             text="\n\n".join(x for x in (p.get("name"), intro, content) if x),
+            html=_lines_html([p.get("name") or ""]) + (p.get("intro") or "") + (p.get("content") or ""),
             url=f"{self.client.base_url}/mod/page/view.php?id={p['coursemodule']}",
             thread_id=f"mod:{p['coursemodule']}",
             extra_urls=urls1 + urls2,
@@ -156,6 +161,8 @@ class ElearnConnector:
             external_id=f"url:{u['id']}:{u.get('timemodified', 0)}",
             created_at=_ts(u.get("timemodified")),
             text="\n".join(x for x in (u.get("name"), target, intro) if x),
+            html=_lines_html([u.get("name") or ""]) + (f'<p><a href="{escape(target)}">{escape(target)}</a></p>' if target else "")
+            + (u.get("intro") or ""),
             url=f"{self.client.base_url}/mod/url/view.php?id={u['coursemodule']}",
             thread_id=f"mod:{u['coursemodule']}",
             extra_urls=[target, *urls] if target else urls,
@@ -170,23 +177,25 @@ class ElearnConnector:
             text, urls = html_to_text(section.get("summary"))
             if text:
                 items.append(self._hashed(f"section:{section['id']}", section.get("name"), text, urls, now,
-                                          f"{self.client.base_url}/course/view.php?id={self.course_id}#section-{section.get('section', '')}"))
+                                          f"{self.client.base_url}/course/view.php?id={self.course_id}#section-{section.get('section', '')}",
+                                          html=section.get("summary")))
             for m in section.get("modules") or []:
                 if m.get("modname") == "label" and m.get("description"):
                     text, urls = html_to_text(m["description"])
                     if text:
                         items.append(self._hashed(f"label:{m['id']}", None, text, urls, now,
                                                   f"{self.client.base_url}/course/view.php?id={self.course_id}",
-                                                  thread=f"mod:{m['id']}"))
+                                                  thread=f"mod:{m['id']}", html=m["description"]))
         return items
 
     @staticmethod
-    def _hashed(key, title, text, urls, now, url, thread=None) -> RawItem:
+    def _hashed(key, title, text, urls, now, url, thread=None, html=None) -> RawItem:
         digest = hashlib.sha256(text.encode()).hexdigest()[:12]
         return RawItem(
             external_id=f"{key}:{digest}",
             created_at=now,
             text=f"{title}\n\n{text}" if title else text,
+            html=(_lines_html([title]) if title else "") + (html or ""),
             url=url,
             thread_id=thread or key,
             extra_urls=urls,
@@ -323,3 +332,13 @@ def _ts(value: Any) -> datetime:
 
 def _local(value: int) -> str:
     return datetime.fromtimestamp(int(value), LOCAL_TZ).strftime("%d.%m.%Y %H:%M")
+
+
+def _lines_html(lines: list[str]) -> str:
+    """Шапка поста (название, сроки) разметкой: первая строка — заголовок, остальные — абзац."""
+    lines = [line for line in lines if line]
+    if not lines:
+        return ""
+    head = f"<h3>{escape(lines[0])}</h3>"
+    rest = "<br>".join(escape(line) for line in lines[1:])
+    return head + (f"<p>{rest}</p>" if rest else "")

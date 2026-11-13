@@ -7,6 +7,7 @@
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from html import escape
 from pathlib import Path
 from typing import Any
 
@@ -198,6 +199,7 @@ def export_message_to_raw(
         external_id=str(m["id"]),
         created_at=_date(m),
         text=text or None,
+        html=entities_html(m),
         author=m.get("author") or m.get("from"),
         author_id=author_id,
         url=f"https://t.me/c/{chat_id}/{m['id']}" if chat_type in _CHANNEL_TYPES else None,
@@ -265,3 +267,31 @@ def _keep_local_path(meta: dict[str, Any], value: str | None) -> None:
     # Если файл выгружен вместе с экспортом, запоминаем путь: пригодится загрузчику на этапе 2–3
     if value and not value.startswith(_NOT_INCLUDED):
         meta["export_path"] = value
+
+
+# Оформление из экспорта (text_entities) → разметка поста; остальные типы — просто текст
+_ENTITY_TAGS = {"bold": "b", "italic": "i", "underline": "u", "strikethrough": "s", "code": "code",
+                "pre": "pre", "blockquote": "blockquote", "spoiler": "span"}
+
+
+def entities_html(m: dict[str, Any]) -> str | None:
+    """Разметка сообщения из text_entities экспорта: жирный, курсив, код, цитаты, ссылки (и скрытые)."""
+    parts = m.get("text_entities")
+    if not parts:
+        return None
+    out = []
+    for p in parts:
+        text = p.get("text", "") if isinstance(p, dict) else str(p)
+        body = escape(text).replace("\n", "<br>")
+        kind = p.get("type") if isinstance(p, dict) else "plain"
+        if kind == "text_link" and p.get("href"):
+            body = f'<a href="{escape(p["href"])}">{body}</a>'
+        elif kind in ("link", "email") and text:
+            href = text if kind == "link" else f"mailto:{text}"
+            href = href if href.startswith(("http://", "https://", "mailto:")) else f"https://{href}"
+            body = f'<a href="{escape(href)}">{body}</a>'
+        elif kind in _ENTITY_TAGS:
+            tag = _ENTITY_TAGS[kind]
+            body = f"<{tag}>{body}</{tag}>"
+        out.append(body)
+    return f"<p>{''.join(out)}</p>"

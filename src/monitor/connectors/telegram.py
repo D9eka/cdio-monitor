@@ -86,6 +86,7 @@ def message_to_raw(msg: Any, chat: Any, chat_id: int) -> RawItem:
         external_id=str(msg.id),
         created_at=_utc(msg.date),
         text=text,
+        html=_html(msg),
         author=_author(msg, chat),
         author_id=str(sender_id) if sender_id is not None else None,
         url=message_url(chat, msg.id),
@@ -242,3 +243,15 @@ async def connector_factory(settings: Settings, session: Any = None) -> AsyncIte
         yield TelegramSession(client, settings)
     finally:
         await client.disconnect()
+
+
+def _html(msg: Any) -> str | None:
+    """Разметка сообщения из его сущностей (жирный, ссылки на словах): так же, как её показывает Telegram."""
+    if not getattr(msg, "message", None) or not getattr(msg, "entities", None):
+        return None
+    try:
+        from telethon.extensions import html
+
+        return "<p>" + html.unparse(msg.message, msg.entities).replace("\n", "<br>") + "</p>"
+    except Exception:  # сущности, которых telethon не знает, не повод терять сообщение
+        return None

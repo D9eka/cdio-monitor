@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, eventTime, fileUrl, type ArtifactInfo, type CalendarEvent, type Deadline, type Item, type Locator, type Pair } from "./api";
 import { UpdateCard } from "./cards";
-import { OriginButton, RevisionHistory } from "./origin";
+import { OriginButton, OriginalLink, RevisionHistory } from "./origin";
 import { dateTime, dayKey, dayLabel, duration, isoToLocalInput, localInputToIso, relative, size, time } from "./format";
 
 // Загрузка данных страницы: состояние, ошибка, перезагрузка после правок
@@ -146,11 +146,8 @@ export function ItemCard({ item, showCourse }: { item: Item; showCourse?: boolea
           {item.author ? `${item.author} · ` : ""}
           {dateTime(item.created_at)} · {item.source?.type === "telegram" ? "Telegram" : "eLearn"}
         </span>
-        {item.url && (
-          <a className="muted" href={item.url} target="_blank" rel="noreferrer">
-            открыть
-          </a>
-        )}
+        <Link to={`/posts/${item.id}`}>открыть</Link>
+        <OriginalLink url={item.url} />
         {changed && (
           <button className="badge badge-updated badge-btn" onClick={() => setShowHistory(!showHistory)}>
             изменено {times(item.revisions! - 1)} · {showHistory ? "скрыть" : "что изменилось"}
@@ -208,6 +205,11 @@ export function FileRow({ file }: { file: ArtifactInfo }) {
         {!file.downloadable && " · не скачано"}
         {file.removed && " · удалён в источнике"}
       </span>
+      {file.kind === "archive" && (
+        <Link to={`/folders/${file.id}`} className="small">
+          содержимое
+        </Link>
+      )}
       {file.text_status === "ok" && (
         <Link to={`/documents/${file.id}`} className="small">
           текст
@@ -261,7 +263,12 @@ export function PairCard({ pair, editable, onChange }: { pair: Pair; editable?: 
 // Срок: сколько осталось, курс, откуда, переносили ли
 export function DeadlineCard({ deadline, onClick }: { deadline: Deadline; onClick?: () => void }) {
   const soon = !deadline.passed && new Date(deadline.due_at).getTime() - Date.now() < 2 * 86400000;
-  const title = deadline.url ? (
+  // Наша копия задания, если она есть; оригинал — отдельной кнопкой
+  const title = deadline.post_id ? (
+    <Link to={`/posts/${deadline.post_id}`} onClick={(e) => e.stopPropagation()}>
+      {deadline.title}
+    </Link>
+  ) : deadline.url ? (
     <a href={deadline.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
       {deadline.title}
     </a>
@@ -278,6 +285,7 @@ export function DeadlineCard({ deadline, onClick }: { deadline: Deadline; onClic
       <div className="pair-body">
         <div className="pair-title">
           {title} <CourseTag course={deadline.course} />
+          {deadline.post_id && <OriginalLink url={deadline.url} />}
           {deadline.manual && <span className="badge">вручную</span>}
           {deadline.status === "cancelled" && <span className="badge badge-cancelled">отменён</span>}
         </div>
