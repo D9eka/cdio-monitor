@@ -473,9 +473,19 @@ def deadline_add(body: DeadlineBody, session: Session = Depends(get_session), us
 def sources_status(session: Session = Depends(get_session)) -> dict:
     items = dict(session.execute(select(Item.source_id, func.count()).group_by(Item.source_id)).all())
     result = []
+    from monitor.api.sources import SYNCING
+    from monitor.connectors import TYPES
+
     for s in session.scalars(select(Source).order_by(Source.type, Source.name)):
-        result.append({"id": s.id, "type": s.type, "name": s.name, "status": s.last_status,
-                       "last_synced_at": _aware(s.last_synced_at), "items": items.get(s.id, 0)})
+        cfg = s.config_json or {}
+        if cfg.get("removed"):
+            continue
+        courses = [_course(session.get(Course, cs.course_id)) for cs in s.course_links]
+        result.append({"id": s.id, "type": s.type, "type_title": TYPES[s.type].title if s.type in TYPES else s.type,
+                       "name": s.name, "status": s.last_status, "last_synced_at": _aware(s.last_synced_at),
+                       "items": items.get(s.id, 0), "courses": courses, "topics": any(cs.filter_json for cs in s.course_links),
+                       "origin": cfg.get("origin", "config"), "paused": bool(cfg.get("paused")),
+                       "url": _source_url(s), "syncing": SYNCING.get(s.id)})
     links = Counter((k, st) for k, st in session.execute(select(Link.kind, Link.status)))
     arts = list(session.scalars(select(Artifact).where(Artifact.kind != "folder")))
     files = Counter((a.external_key or "telegram:").split(":", 1)[0] + "|" + a.status for a in arts)
@@ -488,6 +498,16 @@ def sources_status(session: Session = Depends(get_session)) -> dict:
         "texts": [{"status": st, "count": n} for st, n in texts.most_common()],
         "transcripts": _transcripts_summary(_recording_folders(session)),
     }
+
+
+def _source_url(s: Source) -> str | None:
+    cfg = s.config_json or {}
+    if s.type == "vk" and cfg.get("group"):
+        from monitor.connectors.vk import group_ref
+
+        ref = group_ref(str(cfg["group"]))
+        return f"https://vk.com/{'club' + ref if ref.isdigit() else ref}"
+    return None
 
 
 def _recording_folders(session: Session) -> list[Artifact]:

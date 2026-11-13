@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     # Автообновление само расшифровывает новые записи. По умолчанию нет: это часы работы видеокарты
     auto_transcribe: bool = False
 
+    # ВКонтакте: сервисный ключ приложения (можно ввести и на сайте в «Доступах», там он хранится зашифрованным)
+    vk_service_token: str | None = None
+
     llm_base_url: str | None = None
     llm_api_key: str | None = None
     llm_model: str | None = None

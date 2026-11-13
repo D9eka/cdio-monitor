@@ -1,0 +1,296 @@
+"""Источники и доступы с сайта: добавить, сменить курс, пауза, удалить, обновить, загрузить экспорт, войти.
+
+Источник, добавленный на сайте, живёт в БД (config_json.origin = "site"), sources.yaml его не трогает.
+Поля формы берутся из модели Fields коннектора: новый тип источника появляется на сайте сам.
+"""
+
+import asyncio
+import shutil
+import threading
+import uuid
+import zipfile
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from pydantic import BaseModel, ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from monitor import access
+from monitor.api.deps import current_user, get_session, settings as get_settings
+from monitor.config import Settings
+from monitor.connectors import TYPES, fields_model, get_factory
+from monitor.ingest import reassign_courses
+from monitor.models import Course, CourseSource, Source, User
+from monitor.secrets import SecretsError
+
+router = APIRouter(prefix="/api")
+
+
+def _factory(request: Request):
+    from monitor.db import make_session_factory
+
+    autosync = getattr(request.app.state, "autosync", None)
+    return autosync.session_factory if autosync else make_session_factory()
+
+
+@router.get("/source-types")
+def source_types() -> list[dict]:
+    """Типы, которые можно добавить с сайта, и поля их форм."""
+    result = []
+    for t in TYPES.values():
+        model = fields_model(t.type)
+        if model is None:
+            continue
+        schema = model.model_json_schema()
+        required = set(schema.get("required", []))
+        fields = [{"name": name, "title": p.get("title", name), "description": p.get("description"),
+                   "required": name in required,
+                   "type": "number" if "integer" in str(p.get("type", p.get("anyOf"))) else "text"}
+                  for name, p in schema["properties"].items()]
+        result.append({"type": t.type, "title": t.title, "help": t.help, "access": t.access, "fields": fields})
+    return result
+
+
+class NewSource(BaseModel):
+    type: str
+    fields: dict[str, Any]
+    course_id: int | None = None
+
+
+async def _describe(settings: Settings, session: Session, source: Source) -> dict | None:
+    """Проверить, что источник открывается, и узнать его название (группа ВК)."""
+    async with get_factory(source.type)(settings, session) as cs:
+        connector = cs.connector(source)
+        status = await connector.health()
+        if status != "ok":
+            messages = {"auth_expired": "нужен доступ: проверьте ключ в «Доступах»", "no_access": "закрыто или не найдено"}
+            raise HTTPException(400, f"Источник не открывается: {messages.get(status, status)}")
+        describe = getattr(connector, "describe", None)
+        return await describe() if describe else None
+
+
+@router.post("/sources")
+def source_create(body: NewSource, request: Request, session: Session = Depends(get_session),
+                  user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
+    model = fields_model(body.type)
+    if model is None:
+        raise HTTPException(400, "Этот тип источника с сайта не добавить")
+    try:
+        fields = model.model_validate({k: v for k, v in body.fields.items() if v not in ("", None)})
+    except ValidationError as exc:
+        raise HTTPException(400, "Проверьте поля: " + "; ".join(e["msg"] for e in exc.errors())) from exc
+    config = {**fields.model_dump(exclude_none=True), "origin": "site"}
+    draft = Source(user_id=user.id, type=body.type, name=config.get("name") or "новый источник", config_json=config)
+    info = None
+    if body.type != "telegram":  # чат Telegram без живого API проверить нечем: он наполняется экспортом
+        info = asyncio.run(_describe(settings, session, draft))
+    name = (info or {}).get("name") or config.get("name") or body.type
+    duplicate = session.scalar(select(Source).where(Source.user_id == user.id, Source.type == body.type, Source.name == name))
+    if duplicate is not None and not (duplicate.config_json or {}).get("removed"):
+        raise HTTPException(409, f"Такой источник уже есть: {name}")
+    source = duplicate or Source(user_id=user.id, type=body.type, name=name)
+    source.config_json = config
+    if duplicate is None:
+        session.add(source)
+    session.flush()
+    _set_course(session, source, body.course_id)
+    session.commit()
+    if body.type != "telegram":
+        _sync_in_background(request, source.id)
+    return {"id": source.id, "name": source.name, "info": info}
+
+
+def _set_course(session: Session, source: Source, course_id: int | None) -> None:
+    if course_id is not None and session.get(Course, course_id) is None:
+        raise HTTPException(400, "Нет такого курса")
+    source.course_links = [CourseSource(course_id=course_id)] if course_id else []
+    session.flush()
+    reassign_courses(session, source)
+
+
+class SourceEdit(BaseModel):
+    course_id: int | None = None
+    clear_course: bool = False
+    paused: bool | None = None
+
+
+@router.patch("/sources/{source_id}")
+def source_edit(source_id: int, body: SourceEdit, session: Session = Depends(get_session),
+                user: User = Depends(current_user)) -> dict:
+    source = _own(session, user, source_id)
+    config = dict(source.config_json or {})
+    if body.course_id is not None or body.clear_course:
+        _set_course(session, source, None if body.clear_course else body.course_id)
+        config["course_override"] = None if body.clear_course else body.course_id  # sources.yaml не перетрёт
+    if body.paused is not None:
+        config["paused"] = body.paused
+    source.config_json = config
+    session.commit()
+    return {"ok": True}
+
+
+@router.delete("/sources/{source_id}")
+def source_delete(source_id: int, session: Session = Depends(get_session), user: User = Depends(current_user)) -> dict:
+    """Источник больше не обновляется и не виден в списке; собранное остаётся в курсах и поиске."""
+    source = _own(session, user, source_id)
+    source.config_json = {**(source.config_json or {}), "removed": True, "paused": True}
+    session.commit()
+    return {"ok": True}
+
+
+def _own(session: Session, user: User, source_id: int) -> Source:
+    source = session.get(Source, source_id)
+    if source is None or source.user_id != user.id:
+        raise HTTPException(404, "Источника нет")
+    return source
+
+
+SYNCING: dict[int, dict] = {}
+
+
+def _sync_in_background(request: Request, source_id: int) -> None:
+    from monitor.sync import sync_one
+
+    from monitor.config import get_settings as load
+
+    settings, factory = load(), _factory(request)
+    SYNCING[source_id] = {"status": "running", "started_at": datetime.now(UTC).isoformat()}
+
+    def run():
+        try:
+            with factory() as session:
+                report = asyncio.run(sync_one(session, settings, session.get(Source, source_id)))
+            SYNCING[source_id] = {"status": "done" if report.status == "ok" and not report.error else "failed",
+                                  "items": report.stats.items, "error": report.error or (None if report.status == "ok" else report.status)}
+        except Exception as exc:
+            SYNCING[source_id] = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"[:300]}
+        autosync = getattr(request.app.state, "autosync", None)
+        if autosync is not None:
+            # Новые посты сразу дальше: ссылки (видео, страницы) и нейронка
+            autosync.run_soon("links")
+            autosync.run_soon("llm")
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+@router.post("/sources/{source_id}/sync")
+def source_sync(source_id: int, request: Request, session: Session = Depends(get_session),
+                user: User = Depends(current_user)) -> dict:
+    source = _own(session, user, source_id)
+    if source.type not in TYPES or source.type == "telegram" and not _live_telegram(request):
+        raise HTTPException(400, "Этот источник обновляется загрузкой экспорта")
+    if SYNCING.get(source_id, {}).get("status") != "running":
+        _sync_in_background(request, source_id)
+    return SYNCING[source_id]
+
+
+def _live_telegram(request: Request) -> bool:
+    from monitor.config import get_settings as load
+
+    s = load()
+    return bool(s.tg_api_id and s.tg_session_path.with_suffix(".session").exists())
+
+
+@router.post("/sources/{source_id}/telegram-export")
+async def telegram_export(source_id: int, request: Request, files: list[UploadFile] = File(...),
+                          session: Session = Depends(get_session), user: User = Depends(current_user),
+                          settings: Settings = Depends(get_settings)) -> dict:
+    """Экспорт Telegram Desktop: папка целиком (файлы с путями), zip или один result.json."""
+    from monitor.connectors.telegram_export import import_into, load_export, load_export_files
+
+    source = _own(session, user, source_id)
+    if source.type != "telegram":
+        raise HTTPException(400, "Экспорт Telegram загружается только в чат Telegram")
+    # Каждая загрузка в свою папку: старый экспорт не подмешивается к новому
+    root = settings.data_dir / "imports" / "telegram" / f"{source.id}-{datetime.now(UTC):%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}"
+    root.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        target = root / _safe_rel(f.filename or "file")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("wb") as out:
+            shutil.copyfileobj(f.file, out)
+        if target.suffix.lower() == ".zip":
+            _unzip(target, root)
+    found = sorted(root.rglob("result.json"), key=lambda p: len(p.parts))
+    if not found:
+        raise HTTPException(400, "В загрузке нет result.json: выберите папку экспорта Telegram Desktop (формат JSON)")
+    chat = load_export(found[0])
+    try:
+        stats = import_into(session, source, chat)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    files_stats = await load_export_files(session, settings, source, chat.root)
+    session.commit()
+    autosync = getattr(request.app.state, "autosync", None)
+    if autosync is not None:
+        autosync.run_soon("links")
+        autosync.run_soon("llm")
+    return {"chat": chat.name, "messages": len(chat.items), "new": stats.items, "links": stats.links,
+            "files": files_stats.statuses}
+
+
+def _safe_rel(name: str) -> Path:
+    """Путь файла из загрузки без выхода за папку: «../» и диски отбрасываются."""
+    parts = [p for p in PurePosixPath(name.replace("\\", "/")).parts if p not in ("", ".", "..", "/") and ":" not in p]
+    return Path(*parts) if parts else Path("file")
+
+
+def _unzip(path: Path, root: Path) -> None:
+    with zipfile.ZipFile(path) as z:
+        for info in z.infolist():
+            if info.is_dir():
+                continue
+            target = root / _safe_rel(info.filename)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(info) as src, target.open("wb") as out:
+                shutil.copyfileobj(src, out)
+    path.unlink()
+
+
+# --- доступы ---
+
+
+@router.get("/access")
+def access_status(session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> list[dict]:
+    return access.status(session, settings)
+
+
+class TokenBody(BaseModel):
+    token: str
+
+
+@router.put("/access/vk")
+def access_vk(body: TokenBody, request: Request, session: Session = Depends(get_session),
+              settings: Settings = Depends(get_settings)) -> dict:
+    if not body.token.strip():
+        raise HTTPException(400, "Пустой ключ")
+    try:
+        access.save_vk_token(session, settings, body.token)
+    except SecretsError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    session.commit()
+    autosync = getattr(request.app.state, "autosync", None)
+    if autosync is not None:
+        autosync.run_soon("sources")
+    return {"ok": True}
+
+
+@router.post("/access/{kind}/login")
+def access_login(kind: str, request: Request, settings: Settings = Depends(get_settings)) -> dict:
+    if kind not in ("elearn", "lk", "kontur"):
+        raise HTTPException(400, "С сайта так не войти")
+    autosync = getattr(request.app.state, "autosync", None)
+    jobs = {"elearn": "sources", "lk": "schedule", "kontur": None}
+
+    def done(k: str) -> None:
+        if autosync is not None and jobs[k]:
+            autosync.run_soon(jobs[k])
+
+    try:
+        state = access.start_login(kind, settings, _factory(request), on_done=done)
+    except SecretsError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"status": state.status, "error": state.error}

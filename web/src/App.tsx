@@ -11,6 +11,7 @@ import SchedulePage from "./pages/Schedule";
 import SourcesPage from "./pages/Sources";
 import TodayPage from "./pages/Today";
 import TasksPage, { TaskPage } from "./pages/Tasks";
+import { AccessDialog } from "./access";
 
 const NAV = [
   { to: "/", label: "Сегодня" },
@@ -54,8 +55,9 @@ export default function App() {
         </Routes>
       </main>
       <footer className="foot">
-        <Link to="/sources">Состояние источников</Link>
+        <Link to="/sources">Источники и доступы</Link>
       </footer>
+      <AccessDialog />
     </div>
   );
 }

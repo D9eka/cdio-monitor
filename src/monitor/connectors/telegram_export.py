@@ -11,6 +11,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -34,6 +35,13 @@ _MEDIA_KINDS: dict[str, str | None] = {
     "sticker": None,
     "animation": None,
 }
+
+
+class Fields(BaseModel):
+    """Чат Telegram, добавленный с сайта: новое приходит загрузкой экспорта (или живым API, когда есть ключи)."""
+
+    name: str = Field(title="Название", description="Как чат будет называться на сайте")
+    chat_id: int | None = Field(None, title="id чата", description="Можно не заполнять: возьмётся из первого экспорта")
 
 
 @dataclass
@@ -150,6 +158,16 @@ def import_export(
     source = matches[0]
     # Курсор — максимум из уже известного и экспорта: живой `sync telegram` продолжит отсюда
     return source, store_batch(session, source, chat.items, next_cursor(source.cursor, chat.message_ids))
+
+
+def import_into(session: Session, source: Source, chat: ExportedChat) -> IngestStats:
+    """Экспорт в заранее выбранный источник (загрузка с сайта). id чата запоминается при первой загрузке."""
+    known = (source.config_json or {}).get("chat_id")
+    if known is not None and bare_chat_id(int(known)) != bare_chat_id(chat.id):
+        raise ValueError(f"Это экспорт другого чата: «{chat.name}»")
+    if known is None:
+        source.config_json = {**(source.config_json or {}), "chat_id": api_chat_id(chat.id, chat.type)}
+    return store_batch(session, source, chat.items, next_cursor(source.cursor, chat.message_ids))
 
 
 async def load_export_files(session: Session, settings: Settings, source: Source, root: Path) -> SyncStats:

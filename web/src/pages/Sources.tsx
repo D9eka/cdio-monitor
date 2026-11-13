@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
-import { api } from "../api";
-import { Loading, useLoad } from "../components";
+import { useEffect, useRef, useState } from "react";
+import { api, type CourseSummary, type SourceRow, type SourceType } from "../api";
+import { CourseTag, Loading, useLoad } from "../components";
+import { AccessBlock } from "../access";
 import { dateTime, relative } from "../format";
 
 const STATUS: Record<string, string> = {
@@ -39,36 +40,34 @@ const TRANSCRIPT_STATUS: Record<string, string> = {
 };
 
 export default function SourcesPage() {
-  const { data, error } = useLoad(api.sources, []);
+  const { data, error, reload } = useLoad(api.sources, []);
+  const courses = useLoad(api.courses, []).data ?? [];
+  const syncing = data?.sources.some((s) => s.syncing?.status === "running") ?? false;
+  // Пока источник обновляется, список подтягивается сам
+  useEffect(() => {
+    if (!syncing) return;
+    const timer = setInterval(reload, 3000);
+    return () => clearInterval(timer);
+  }, [syncing, reload]);
   if (!data) return <Loading error={error} />;
+  const active = courses.filter((c) => c.status !== "ignore");
   return (
     <>
+      <h2>Доступы</h2>
+      <AccessBlock onChange={reload} />
+
+      <div className="section-head">
+        <h2>Источники</h2>
+        <AddSource courses={active} onAdded={reload} />
+      </div>
+      <div className="source-list">
+        {data.sources.map((s) => (
+          <SourceCard key={s.id} source={s} courses={active} onChange={reload} />
+        ))}
+      </div>
+
       <h2>Автообновление</h2>
       <AutoSyncBlock />
-
-      <h2>Источники</h2>
-      <table>
-        <thead>
-          <tr>
-            <th>Источник</th>
-            <th>Статус</th>
-            <th>Синхронизация</th>
-            <th>Записей</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.sources.map((s) => (
-            <tr key={s.id}>
-              <td>
-                <span className="muted small">{s.type}</span> {s.name}
-              </td>
-              <td className={`st-${s.status}`}>{s.status ? STATUS[s.status] ?? s.status : "—"}</td>
-              <td className="muted">{s.last_synced_at ? dateTime(s.last_synced_at) : "—"}</td>
-              <td>{s.items}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
 
       <h2>Ссылки из сообщений</h2>
       <table>
@@ -179,5 +178,217 @@ function AutoSyncBlock() {
         </tbody>
       </table>
     </>
+  );
+}
+
+// Источник: курс, статус, обновить, пауза, удалить; у чата Telegram — загрузка экспорта
+function SourceCard({ source, courses, onChange }: { source: SourceRow; courses: CourseSummary[]; onChange: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const folder = useRef<HTMLInputElement>(null);
+  const run = async (what: string, action: () => Promise<unknown>) => {
+    setBusy(what);
+    setMsg(null);
+    try {
+      await action();
+      onChange();
+    } catch (e) {
+      setMsg((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const sync = source.syncing;
+  const course = source.courses[0];
+  return (
+    <div className={`source-card ${source.paused ? "source-paused" : ""}`}>
+      <div className="source-head">
+        <span className="badge">{source.type_title}</span>
+        <strong>{source.name}</strong>
+        {source.url && (
+          <a href={source.url} target="_blank" rel="noreferrer" className="small">
+            ↗
+          </a>
+        )}
+        <span className={`small st-${source.status}`}>
+          {source.paused ? "на паузе" : source.status ? STATUS[source.status] ?? source.status : "ещё не обновлялся"}
+        </span>
+      </div>
+      <div className="muted small">
+        записей {source.items}
+        {source.last_synced_at && ` · обновлён ${dateTime(source.last_synced_at)}`}
+        {source.origin === "config" && source.type !== "elearn" && " · из sources.yaml"}
+        {sync?.status === "running" && " · обновляется…"}
+        {sync?.status === "done" && ` · новых ${sync.items ?? 0}`}
+        {sync?.status === "failed" && <span className="error"> · {sync.error}</span>}
+      </div>
+      <div className="source-actions">
+        {source.type !== "elearn" && (
+          <label className="small">
+            курс{" "}
+            {source.topics ? (
+              <span className="muted">по темам чата</span>
+            ) : (
+              <select
+                value={course?.id ?? ""}
+                onChange={(e) =>
+                  run("course", () =>
+                    api.editSource(source.id, e.target.value ? { course_id: Number(e.target.value) } : { clear_course: true }),
+                  )
+                }
+              >
+                <option value="">без курса (определит нейронка)</option>
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.short}
+                  </option>
+                ))}
+              </select>
+            )}
+          </label>
+        )}
+        {source.type === "elearn" && course && <CourseTag course={course} />}
+        {source.type === "telegram" ? (
+          <>
+            <button disabled={!!busy} onClick={() => folder.current?.click()}>
+              {busy === "upload" ? "Загружается…" : "Загрузить экспорт"}
+            </button>
+            <input
+              ref={folder}
+              type="file"
+              hidden
+              multiple
+              // Папка экспорта Telegram Desktop целиком: result.json и файлы рядом
+              {...({ webkitdirectory: "" } as Record<string, string>)}
+              onChange={(e) => {
+                const files = [...(e.target.files ?? [])];
+                e.target.value = "";
+                if (files.length)
+                  run("upload", async () => {
+                    const r = await api.uploadExport(source.id, files);
+                    setMsg(`«${r.chat}»: сообщений ${r.messages}, новых ${r.new}`);
+                  });
+              }}
+            />
+          </>
+        ) : (
+          <button disabled={!!busy || sync?.status === "running"} onClick={() => run("sync", () => api.syncSource(source.id))}>
+            Обновить
+          </button>
+        )}
+        <button disabled={!!busy} onClick={() => run("pause", () => api.editSource(source.id, { paused: !source.paused }))}>
+          {source.paused ? "Включить" : "Пауза"}
+        </button>
+        {source.origin === "site" && (
+          <button
+            className="link small"
+            disabled={!!busy}
+            onClick={() => {
+              if (confirm(`Удалить источник «${source.name}»? Уже собранное останется в курсах и поиске.`))
+                run("delete", () => api.deleteSource(source.id));
+            }}
+          >
+            удалить
+          </button>
+        )}
+      </div>
+      {source.type === "telegram" && (
+        <p className="muted small">
+          Telegram Desktop → чат → ⋮ → «Экспорт истории чата», формат JSON. Потом «Загрузить экспорт» и выберите папку экспорта.
+        </p>
+      )}
+      {msg && <p className="small">{msg}</p>}
+    </div>
+  );
+}
+
+// «Добавить источник»: тип, поля из коннектора, курс
+function AddSource({ courses, onAdded }: { courses: CourseSummary[]; onAdded: () => void }) {
+  const [open, setOpen] = useState(false);
+  const types = useLoad(api.sourceTypes, []).data ?? [];
+  const [type, setType] = useState<SourceType | null>(null);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [course, setCourse] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!open)
+    return (
+      <button className="button-link" onClick={() => setOpen(true)}>
+        + источник
+      </button>
+    );
+  const chosen = type ?? types[0] ?? null;
+  return (
+    <form
+      className="add-source"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!chosen) return;
+        setBusy(true);
+        setError(null);
+        try {
+          const fields: Record<string, string | number> = {};
+          for (const f of chosen.fields)
+            if (values[f.name]) fields[f.name] = f.type === "number" ? Number(values[f.name]) : values[f.name];
+          await api.addSource({ type: chosen.type, fields, course_id: course ? Number(course) : undefined });
+          setOpen(false);
+          setValues({});
+          onAdded();
+        } catch (err) {
+          setError((err as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <div className="tabs">
+        {types.map((t) => (
+          <button type="button" key={t.type} className={chosen?.type === t.type ? "active" : ""} onClick={() => setType(t)}>
+            {t.title}
+          </button>
+        ))}
+      </div>
+      {chosen && (
+        <p className="muted small">
+          {chosen.help}
+          {chosen.access === "token" && " Нужен ключ в «Доступах»."}
+        </p>
+      )}
+      {chosen?.fields.map((f) => (
+        <label key={f.name} className="field">
+          <span>
+            {f.title}
+            {!f.required && <span className="muted"> (необязательно)</span>}
+          </span>
+          <input
+            type={f.type === "number" ? "number" : "text"}
+            placeholder={f.description ?? ""}
+            required={f.required}
+            value={values[f.name] ?? ""}
+            onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}
+          />
+        </label>
+      ))}
+      <label className="field">
+        <span>Курс</span>
+        <select value={course} onChange={(e) => setCourse(e.target.value)}>
+          <option value="">без курса (определит нейронка)</option>
+          {courses.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {error && <p className="error small">{error}</p>}
+      <div className="inline-form">
+        <button type="submit" className="primary" disabled={busy}>
+          {busy ? "Проверяю…" : "Добавить"}
+        </button>
+        <button type="button" className="link" onClick={() => setOpen(false)}>
+          отмена
+        </button>
+      </div>
+    </form>
   );
 }

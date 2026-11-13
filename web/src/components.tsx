@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, eventTime, fileUrl, KIND_LABEL, type ArtifactInfo, type CalendarEvent, type Deadline, type Item, type Locator, type Pair, type Task } from "./api";
+import { api, eventTime, fileUrl, KIND_LABEL, SOURCE_TITLE, type ArtifactInfo, type CalendarEvent, type Deadline, type Item, type Locator, type Pair, type Task } from "./api";
 import { UpdateCard } from "./cards";
 import { OriginButton, OriginalLink, RevisionHistory } from "./origin";
 import { dateTime, dayKey, dayLabel, duration, isoToLocalInput, localInputToIso, relative, size, time } from "./format";
@@ -156,7 +156,7 @@ export function ItemCard({ item, showCourse }: { item: Item; showCourse?: boolea
         {a?.course_guessed && <span className="muted small" title="Канал общий, курс определила нейронка">курс угадан</span>}
         <span className="muted">
           {item.author ? `${item.author} · ` : ""}
-          {dateTime(item.created_at)} · {item.source?.type === "telegram" ? "Telegram" : "eLearn"}
+          {dateTime(item.created_at)} · {SOURCE_TITLE[item.source?.type ?? ""] ?? item.source?.type}
         </span>
         <Link to={`/posts/${item.id}`}>открыть</Link>
         <OriginalLink url={item.url} />

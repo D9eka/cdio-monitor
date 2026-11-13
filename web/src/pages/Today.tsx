@@ -18,7 +18,7 @@ export default function TodayPage() {
     <>
       {data.needs_login.map((s) => (
         <div key={s.type} className="banner-warn">
-          {s.name}: вход истёк, новое оттуда не приходит. Выполните <code>{s.command}</code>
+          {s.name}: вход истёк, новое оттуда не приходит. <Link to="/sources">Войти</Link>
         </div>
       ))}
 

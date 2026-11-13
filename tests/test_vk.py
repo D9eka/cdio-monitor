@@ -1,0 +1,128 @@
+"""ВКонтакте без сети: ответы API подменены. Посты, вложения, репост, закреплённый пост, курсор, видео группы."""
+
+import asyncio
+import json
+from urllib.parse import parse_qs
+
+import httpx
+from sqlalchemy import select
+
+from monitor.config import Settings
+from monitor.connectors import vk
+from monitor.connectors.base import Status
+from monitor.ingest import store_batch
+from monitor.models import Item, Link, Source
+from monitor.sources_config import ensure_owner
+
+GROUP = {"id": 123, "name": "Системная инженерия УрФУ", "screen_name": "se_urfu", "is_closed": 0}
+PHOTO = {"type": "photo", "photo": {"sizes": [{"width": 130, "height": 100, "url": "https://sun.userapi.com/s.jpg"},
+                                               {"width": 1280, "height": 960, "url": "https://sun.userapi.com/big.jpg"}]}}
+VIDEO = {"type": "video", "video": {"owner_id": -123, "id": 456}}
+DOC = {"type": "doc", "doc": {"url": "https://vk.com/doc-123_9?hash=x", "title": "Задание.pdf"}}
+POSTS = [
+    {"id": 1, "date": 1600000000, "text": "Старый закреплённый", "is_pinned": 1},
+    {"id": 12, "date": 1762900000, "text": "Лекция 5: запись и слайды", "attachments": [VIDEO, PHOTO], "edited": 1762903600},
+    {"id": 11, "date": 1762800000, "text": "", "copy_history": [{"text": "Конференция по ИИ", "attachments": [DOC]}]},
+    {"id": 10, "date": 1762700000, "text": "Домашнее задание к пятнице https://forms.yandex.ru/u/abc"},
+]
+VIDEOS = [{"id": 456, "date": 1762900000, "title": "Лекция 5", "duration": 5400},
+          {"id": 457, "date": 1762950000, "title": "Лекция 6", "description": "Онтологии", "duration": 5000}]
+
+
+def api(posts=POSTS, videos=VIDEOS, error=None, calls=None):
+    def handler(request: httpx.Request) -> httpx.Response:
+        method = request.url.path.rsplit("/", 1)[-1]
+        params = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
+        if calls is not None:
+            calls.append((method, params))
+        if error:
+            return httpx.Response(200, json={"error": {"error_code": error, "error_msg": "fail"}})
+        if method == "groups.getById":
+            return httpx.Response(200, json={"response": {"groups": [GROUP]}})
+        if method == "wall.get":
+            offset = int(params.get("offset", 0))
+            return httpx.Response(200, json={"response": {"count": len(posts), "items": posts[offset:offset + 100]}})
+        if method == "video.get":
+            return httpx.Response(200, json={"response": {"count": len(videos), "items": videos}})
+        return httpx.Response(404)
+
+    return httpx.MockTransport(handler)
+
+
+def source(session, group="https://vk.com/se_urfu") -> Source:
+    user = ensure_owner(session, None)
+    src = Source(user_id=user.id, type="vk", name="ВК", config_json={"group": group, "origin": "site"})
+    session.add(src)
+    session.flush()
+    return src
+
+
+def fetch(session, src, transport, cursor=None):
+    settings = Settings(_env_file=None, vk_service_token="t")
+
+    async def go():
+        async with vk.connector_factory(settings, None, transport=transport) as cs:
+            c = cs.connector(src)
+            return await c.health(), await c.fetch_new(cursor)
+
+    return asyncio.run(go())
+
+
+def test_group_ref():
+    assert vk.group_ref("https://vk.com/se_urfu") == "se_urfu"
+    assert vk.group_ref("vk.com/club123") == "123"
+    assert vk.group_ref("@se_urfu") == "se_urfu"
+    assert vk.group_ref("-123") == "123"
+    assert vk.group_ref("https://vk.com/public777?w=wall") == "777"
+
+
+def test_posts_attachments_repost_and_videos(session):
+    src = source(session)
+    status, (items, cursor) = fetch(session, src, api())
+    assert status == Status.OK
+    assert cursor == {"last_post_id": 12, "last_video_id": 457, "group_id": 123}
+    by_id = {i.external_id: i for i in items}
+    assert set(by_id) == {"wall-123_1", "wall-123_10", "wall-123_11", "wall-123_12", "video-123_456", "video-123_457"}
+    lecture = by_id["wall-123_12"]
+    assert lecture.url == "https://vk.com/wall-123_12" and lecture.edited_at is not None
+    assert lecture.extra_urls == ["https://vk.com/video-123_456", "https://sun.userapi.com/big.jpg"]
+    repost = by_id["wall-123_11"]
+    assert repost.text == "Репост:\nКонференция по ИИ" and repost.extra_urls == ["https://vk.com/doc-123_9?hash=x"]
+    assert by_id["video-123_457"].text == "Лекция 6\n\nОнтологии" and by_id["video-123_457"].thread_id == "videos"
+    assert [i.created_at for i in items] == sorted(i.created_at for i in items)
+
+    store_batch(session, src, items, cursor)
+    links = {link.url: link.kind for link in session.scalars(select(Link))}
+    assert links["https://vk.com/video-123_456"] == "video" and links["https://forms.yandex.ru/u/abc"] == "other"
+
+
+def test_cursor_takes_only_new_and_pinned_does_not_stop(session):
+    src = source(session)
+    newer = [POSTS[0], {"id": 13, "date": 1763000000, "text": "Новое"}] + POSTS[1:]
+    _, (items, cursor) = fetch(session, src, api(posts=newer), {"last_post_id": 12, "last_video_id": 457})
+    assert [i.external_id for i in items] == ["wall-123_13"] and cursor["last_post_id"] == 13
+
+    _, (items, _) = fetch(session, src, api(), {"last_post_id": 12, "last_video_id": 457})
+    assert items == []
+
+
+def test_bad_token_and_closed_group(session):
+    src = source(session)
+    status, _ = asyncio.run(_health(src, api(error=5)))
+    assert status == Status.AUTH_EXPIRED
+    status, _ = asyncio.run(_health(src, api(error=15)))
+    assert status == Status.NO_ACCESS
+
+
+async def _health(src, transport):
+    async with vk.connector_factory(Settings(_env_file=None, vk_service_token="t"), None, transport=transport) as cs:
+        return await cs.connector(src).health(), None
+
+
+def test_repeat_sync_no_duplicates(session):
+    src = source(session)
+    _, (items, cursor) = fetch(session, src, api())
+    store_batch(session, src, items, cursor)
+    _, (items2, cursor2) = fetch(session, src, api(), src.cursor)
+    store_batch(session, src, items2, cursor2)
+    assert len(session.scalars(select(Item)).all()) == 6

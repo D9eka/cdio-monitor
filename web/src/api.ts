@@ -209,8 +209,45 @@ export type Recording = RecordingSummary & {
   save: { status: "queued" | "saving" | "done" | "failed"; requested_at?: string; error?: string; by?: "user" | "llm"; reason?: string } | null;
 };
 
+export type SourceRow = {
+  id: number;
+  type: string;
+  type_title: string;
+  name: string;
+  status: string | null;
+  last_synced_at: string | null;
+  items: number;
+  courses: CourseRef[];
+  topics: boolean; // курс задан по темам чата (в sources.yaml)
+  origin: "site" | "config";
+  paused: boolean;
+  url: string | null;
+  syncing: { status: "running" | "done" | "failed"; items?: number; error?: string | null } | null;
+};
+
+export type SourceType = {
+  type: string;
+  title: string;
+  help: string;
+  access: "browser" | "token" | "command" | null;
+  fields: { name: string; title: string; description: string | null; required: boolean; type: "text" | "number" }[];
+};
+
+export type Access = {
+  kind: "elearn" | "lk" | "kontur" | "vk" | "telegram";
+  title: string;
+  state: "ok" | "expired" | "missing";
+  method: "browser" | "token" | "command";
+  note: string | null;
+  needed: boolean; // есть источники, которым этот доступ нужен
+  login: { status: "idle" | "running" | "done" | "failed"; error: string | null };
+};
+
+// Подпись источника записи
+export const SOURCE_TITLE: Record<string, string> = { telegram: "Telegram", elearn: "eLearn", vk: "ВК", lk: "ЛК УрФУ", yadisk: "Яндекс.Диск" };
+
 export type SourcesStatus = {
-  sources: { id: number; type: string; name: string; status: string | null; last_synced_at: string | null; items: number }[];
+  sources: SourceRow[];
   links: { kind: string; status: string; count: number }[];
   files: { origin: string; status: string; count: number }[];
   texts: { status: string; count: number }[];
@@ -274,6 +311,24 @@ export const api = {
   sources: () => request<SourcesStatus>("/api/sources"),
   syncStatus: () => request<{ enabled: boolean; jobs: SyncJob[] }>("/api/sync"),
   syncNow: () => post<{ ok: boolean }>("/api/sync"),
+  sourceTypes: () => request<SourceType[]>("/api/source-types"),
+  addSource: (body: { type: string; fields: Record<string, string | number>; course_id?: number }) =>
+    post<{ id: number; name: string; info: Record<string, unknown> | null }>("/api/sources", body),
+  editSource: (id: number, body: { course_id?: number; clear_course?: boolean; paused?: boolean }) => patch(`/api/sources/${id}`, body),
+  deleteSource: (id: number) => request(`/api/sources/${id}`, { method: "DELETE" }),
+  syncSource: (id: number) => post<SourceRow["syncing"]>(`/api/sources/${id}/sync`),
+  uploadExport: async (id: number, files: File[]) => {
+    const form = new FormData();
+    // Папка экспорта целиком: путь файла внутри папки передаётся именем
+    for (const f of files) form.append("files", f, (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name);
+    return request<{ chat: string; messages: number; new: number; links: number; files: Record<string, number> }>(
+      `/api/sources/${id}/telegram-export`,
+      { method: "POST", body: form },
+    );
+  },
+  access: () => request<Access[]>("/api/access"),
+  login: (kind: string) => post<Access["login"]>(`/api/access/${kind}/login`),
+  setVkToken: (token: string) => request(`/api/access/vk`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) }),
   post: (id: number) => request<Post>(`/api/items/${id}`),
   folder: (id: number) => request<Folder>(`/api/folders/${id}`),
   itemHistory: (id: number) => request<ItemHistory>(`/api/items/${id}/history`),

@@ -6,7 +6,7 @@ import { dateTime } from "./format";
 
 // Откуда взят пост или файл и история изменений поста
 
-const SOURCE_TYPE: Record<string, string> = { telegram: "Telegram", elearn: "eLearn", lk: "ЛК УрФУ", yadisk: "Яндекс.Диск" };
+const SOURCE_TYPE: Record<string, string> = { telegram: "Telegram", elearn: "eLearn", vk: "ВКонтакте", lk: "ЛК УрФУ", yadisk: "Яндекс.Диск" };
 const LINK_KIND: Record<string, string> = { yadisk: "Яндекс.Диск", elearn: "eLearn", bbb: "BBB", tolk: "Контур.Толк", video: "видео" };
 const LINK_STATUS: Record<string, string> = {
   resolved: "раскрыто",
@@ -219,6 +219,7 @@ export function RevisionHistory({ id }: { id: number }) {
 const ORIGINAL: [RegExp, string][] = [
   [/elearn\./, "eLearn"],
   [/(^|\.)t\.me$|telegram/, "Telegram"],
+  [/(^|\.)vk\.(com|ru)$|vkvideo/, "ВК"],
   [/bbb/, "BBB"],
   [/ktalk|kontur/, "Контур.Толк"],
   [/disk\.yandex|yadi\.sk/, "Яндекс.Диск"],

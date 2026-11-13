@@ -125,6 +125,10 @@ def ensure_owner(session: Session, tg_id: int | None) -> User:
     return user
 
 
+# Поля config_json, которые меняются на сайте и живут поверх sources.yaml
+SITE_KEYS = ("paused", "removed", "course_override", "origin")
+
+
 def apply_sources(session: Session, cfg: SourcesFile, owner_tg_id: int | None = None) -> list[Source]:
     """Создаёт или обновляет программу, курсы, источники и их связи; пересчитывает курсы записей.
 
@@ -154,8 +158,11 @@ def apply_sources(session: Session, cfg: SourcesFile, owner_tg_id: int | None = 
             source = Source(user_id=user.id, type=s.type, name=s.name)
             session.add(source)
             session.flush()
-        source.config_json = s.params
-        _set_course_links(source, s, courses_by_key)
+        # Что пользователь поменял на сайте (пауза, курс), конфиг не затирает
+        site = {k: v for k, v in (source.config_json or {}).items() if k in SITE_KEYS}
+        source.config_json = {**s.params, **site}
+        if "course_override" not in site:
+            _set_course_links(source, s, courses_by_key)
         result.append(source)
 
     session.flush()

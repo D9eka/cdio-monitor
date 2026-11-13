@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from monitor.api import documents, files, origin, posts, routes, sync, tasks
+from monitor.api import documents, files, origin, posts, routes, sources, sync, tasks
 
 # Жёстко, не настройкой: без входа сайт не должен быть доступен из сети
 HOST = "127.0.0.1"
@@ -45,6 +45,7 @@ app.include_router(documents.router)
 app.include_router(origin.router)
 app.include_router(posts.router)
 app.include_router(tasks.router)
+app.include_router(sources.router)
 
 
 @app.get("/health")

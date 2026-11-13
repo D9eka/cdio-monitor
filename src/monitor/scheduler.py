@@ -60,9 +60,7 @@ class AutoSync:
         self._locks: dict[str, threading.Lock] = {}
         self._scheduler = BackgroundScheduler(timezone=UTC)
         every = self.settings.auto_sync_minutes
-        self.add("elearn", "eLearn: записи, сроки, файлы", every, sync_elearn)
-        if self.settings.tg_api_id and self.settings.tg_session_path.with_suffix(".session").exists():
-            self.add("telegram", "Telegram: чаты", every, sync_telegram)
+        self.add("sources", "Источники: eLearn, ВК, Telegram (если есть живой API)", every, sync_sources)
         days = self.settings.auto_resolve_days
         links_title = "Ссылки из сообщений: Диск, eLearn, записи пар" + (f" (за {days} дней)" if days > 0 else "")
         self.add("links", links_title, every, resolve_new_links)
@@ -133,12 +131,37 @@ class AutoSync:
 # --- задачи: каждая возвращает короткий итог для сайта ---
 
 
+def source_types(settings: Settings, session_factory: sessionmaker[Session]) -> list[str]:
+    """Какие типы источников забирать: те, у кого есть коннектор и есть включённые источники.
+
+    Telegram — только при живом API (TG_API_ID и файл сессии); без него чаты пополняются загрузкой экспорта.
+    """
+    from monitor.connectors import TYPES
+    from monitor.sync import active
+
+    with session_factory() as session:
+        present = {s.type for s in session.scalars(select(Source)) if active(s)}
+    types = [t for t in TYPES if t in present or t == "elearn"]
+    live_tg = settings.tg_api_id and settings.tg_session_path.with_suffix(".session").exists()
+    return [t for t in types if t != "telegram" or live_tg]
+
+
+def sync_sources(settings: Settings, session_factory: sessionmaker[Session]) -> str:
+    """Все источники с коннектором по очереди: ошибка одного типа не мешает остальным."""
+    parts, errors = [], []
+    for source_type in source_types(settings, session_factory):
+        try:
+            parts.append(f"{source_type}: {_sync_type(source_type, settings, session_factory)}")
+        except Exception as exc:
+            log.exception("Ошибка обновления %s", source_type)
+            errors.append(f"{source_type}: {exc}")
+    if errors:
+        raise RuntimeError("; ".join(errors + parts))
+    return "; ".join(parts)
+
+
 def sync_elearn(settings: Settings, session_factory: sessionmaker[Session]) -> str:
     return _sync_type("elearn", settings, session_factory)
-
-
-def sync_telegram(settings: Settings, session_factory: sessionmaker[Session]) -> str:
-    return _sync_type("telegram", settings, session_factory)
 
 
 def _sync_type(source_type: str, settings: Settings, session_factory: sessionmaker[Session]) -> str:

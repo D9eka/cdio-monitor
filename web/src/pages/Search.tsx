@@ -87,7 +87,7 @@ function ResultCard({ hit, q }: { hit: SearchHit; q: string }) {
     locatorLabel(hit.locator),
     hit.type === "transcript" && hit.locator?.t != null ? `на ${clock(hit.locator.t)}` : null,
     hit.extra.folder,
-    hit.type === "item" && hit.extra.source === "telegram" ? "Telegram" : hit.type === "item" ? "eLearn" : null,
+    hit.type === "item" ? ({ telegram: "Telegram", elearn: "eLearn", vk: "ВК" } as Record<string, string>)[hit.extra.source ?? ""] ?? hit.extra.source : null,
     hit.extra.author,
     hit.extra.at ? dateTime(hit.extra.at) : null,
     hit.hits > 1 ? `совпадений ${hit.hits}` : null,

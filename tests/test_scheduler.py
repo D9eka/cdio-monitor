@@ -17,8 +17,8 @@ def make(engine, tmp_path, minutes=60):
 
 def test_default_jobs_without_telegram_api(engine, tmp_path):
     auto = make(engine, tmp_path)
-    assert list(auto.jobs) == ["elearn", "links", "texts", "schedule", "recheck", "video_copies"]  # живого Telegram нет
-    assert auto.jobs["elearn"][0].every_minutes == 60 and auto.jobs["schedule"][0].every_minutes == 360
+    assert list(auto.jobs) == ["sources", "links", "texts", "schedule", "recheck", "video_copies"]  # нет ключа нейронки
+    assert auto.jobs["sources"][0].every_minutes == 60 and auto.jobs["schedule"][0].every_minutes == 360
 
 
 def test_failing_job_does_not_stop_others(engine, tmp_path):

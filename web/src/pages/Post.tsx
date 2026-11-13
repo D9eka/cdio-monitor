@@ -12,7 +12,7 @@ const LOCAL_KIND: Record<string, string> = {
   document: "документ",
   file: "файл",
 };
-const SOURCE: Record<string, string> = { telegram: "Telegram", elearn: "eLearn" };
+const SOURCE: Record<string, string> = { telegram: "Telegram", elearn: "eLearn", vk: "ВК" };
 
 // Полная копия поста: разметка, картинки, вложения; ссылки ведут на наши копии, оригинал — отдельной кнопкой
 export default function PostPage() {

@@ -7,6 +7,7 @@
 import logging
 from dataclasses import dataclass, field
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from monitor.artifacts import ArtifactSync, SyncStats
@@ -41,6 +42,11 @@ async def sync_type(
     reports: list[SourceReport] = []
     with session_factory() as session:
         sources = [s for s in apply_sources(session, cfg, settings.owner_tg_id) if s.type == source_type]
+        # И источники, добавленные на сайте (их нет в sources.yaml)
+        known = {s.id for s in sources}
+        sources += [s for s in session.scalars(select(Source).where(Source.type == source_type).order_by(Source.id))
+                    if s.id not in known and (s.config_json or {}).get("origin") == "site"]
+        sources = [s for s in sources if active(s)]
         session.commit()
 
         async with factory(settings, session) as cs:
@@ -48,11 +54,25 @@ async def sync_type(
             if discover is not None:
                 # Источник сам находит свои ленты (курсы eLearn); заданные в sources.yaml не дублируются
                 known = {s.id for s in sources}
-                sources += [s for s in await discover(session, cfg) if s.id not in known]
+                sources += [s for s in await discover(session, cfg) if s.id not in known and active(s)]
                 session.commit()
             for source in sources:
                 reports.append(await _sync_one(session, settings, source, cs))
     return reports
+
+
+def active(source: Source) -> bool:
+    """Источник не на паузе и не удалён на сайте."""
+    cfg = source.config_json or {}
+    return not cfg.get("paused") and not cfg.get("removed")
+
+
+async def sync_one(session: Session, settings: Settings, source: Source) -> SourceReport:
+    """Один источник (кнопка «Обновить» у источника на сайте)."""
+    from monitor.connectors import get_factory
+
+    async with get_factory(source.type)(settings, session) as cs:
+        return await _sync_one(session, settings, source, cs)
 
 
 async def _sync_one(session: Session, settings: Settings, source: Source, cs: ConnectorSession) -> SourceReport:
