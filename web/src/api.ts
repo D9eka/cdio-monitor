@@ -41,6 +41,40 @@ export type TaskSourceRef =
   | { kind: "post"; item_id: number; quote: string | null; where: string | null; author: string | null; at: string | null; url: string | null }
   | { kind: "recording"; artifact_id: number; t: number | null; quote: string | null; where: string | null; at: string | null };
 
+// Кто вошёл и в какой группе (этап 12). public=false — сайт только для этого ПК, входа нет
+export type UserRef = { id: number; name: string; photo: string | null };
+export type Me = {
+  user: UserRef | null;
+  public: boolean;
+  role?: "steward" | "student" | null;
+  group?: { id: number; name: string } | null;
+  login?: string;
+};
+
+export type ChangeReq = {
+  id: number;
+  target: "task" | "event";
+  target_id: number;
+  title: string | null;
+  author: { id: number; name: string } | null;
+  fields: Record<string, unknown>;
+  base: Record<string, unknown>;
+  note: string | null;
+  status: "open" | "accepted" | "rejected";
+  created_at: string;
+};
+
+export type GroupInfo = {
+  id: number;
+  name: string;
+  role: "steward" | "student";
+  me: number;
+  public: boolean;
+  members: (UserRef & { role: "steward" | "student"; joined_at: string })[];
+  invites?: { code: string; url: string; role: string; expires_at: string; uses: number; max_uses: number }[];
+  requests?: ChangeReq[];
+};
+
 export type Task = {
   id: number;
   title: string;
@@ -57,6 +91,9 @@ export type Task = {
   steps_done: number;
   steps_total: number;
   created_at: string;
+  personal?: boolean; // своя задача участника, группа её не видит
+  mine?: string[]; // поля, поправленные у себя (поверх общей задачи группы)
+  group_status?: TaskStatus;
   sources_count?: number;
   source_at?: string | null; // когда задачу дали: дата поста или пары
   first_source?: { kind: "post"; item_id: number } | { kind: "recording"; artifact_id: number; t: number | null } | null;
@@ -88,6 +125,7 @@ export type Pair = {
   teacher: string | null;
   manual: boolean;
   status: "ok" | "cancelled" | "removed" | "conflict";
+  mine?: boolean; // правка только у вас
   starts_at: string;
   ends_at: string | null;
   course: CourseRef | null;
@@ -127,6 +165,7 @@ export type Deadline = {
   post_id: number | null; // наша копия задания, откуда срок
   task_id: number | null; // задача, к которой срок
   check: boolean; // срок поняла нейронка не уверенно: проверь
+  mine?: boolean; // изменено у вас
   recording: { id: number; t: number | null } | null; // срок прозвучал на паре
 };
 
@@ -283,12 +322,31 @@ const patch = <T>(path: string, body: unknown) =>
   request<T>(path, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 export const api = {
+  me: () => request<Me>("/api/me"),
+  editMe: (name: string) => patch<UserRef>("/api/me", { name }),
+  uploadPhoto: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<UserRef>("/api/me/photo", { method: "POST", body: form });
+  },
+  logout: () => request("/api/auth/logout", { method: "POST" }).catch(() => undefined),
+  join: (code: string) => post<{ group_id: number; role: string }>(`/api/join/${code}`),
+  group: () => request<GroupInfo>("/api/group"),
+  renameGroup: (name: string) => patch("/api/group", { name }),
+  createInvite: (role: "student" | "steward" = "student") => post<{ code: string }>("/api/group/invites", { role }),
+  revokeInvite: (code: string) => request(`/api/group/invites/${code}`, { method: "DELETE" }),
+  setMemberRole: (id: number, role: string) => patch(`/api/group/members/${id}`, { role }),
+  removeMember: (id: number) => request(`/api/group/members/${id}`, { method: "DELETE" }),
+  propose: (body: { target: "task" | "event"; target_id: number; fields: Record<string, unknown>; note?: string }) =>
+    post<ChangeReq>("/api/changes", body),
+  acceptChange: (id: number) => post<ChangeReq>(`/api/changes/${id}/accept`),
+  rejectChange: (id: number) => post<ChangeReq>(`/api/changes/${id}/reject`),
   today: () => request<Today>("/api/today"),
   tasks: (courseId?: number) => request<Task[]>(`/api/tasks${courseId ? `?course_id=${courseId}` : ""}`),
   task: (id: number) => request<TaskFull>(`/api/tasks/${id}`),
   editTask: (
     id: number,
-    body: Partial<{ title: string; description: string; deadline: string; clear_deadline: boolean; status: TaskStatus; course_id: number }>,
+    body: Partial<{ title: string; description: string; deadline: string; clear_deadline: boolean; status: TaskStatus; course_id: number; reset: string[] }>,
   ) => patch<TaskFull>(`/api/tasks/${id}`, body),
   addTask: (body: { title: string; course_id?: number; deadline?: string; description?: string }) => post<TaskFull>("/api/tasks", body),
   addStep: (taskId: number, text: string) => post<TaskFull>(`/api/tasks/${taskId}/steps`, { text }),

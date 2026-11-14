@@ -795,7 +795,7 @@ def tolk_transcripts(browser: str = typer.Option("auto", "--browser", help="auto
 
 @app.command()
 def web(port: int = typer.Option(8000, help="Порт"), open_browser: bool = typer.Option(True, "--open/--no-open")) -> None:
-    """Запустить сайт на этом компьютере (только 127.0.0.1, снаружи недоступен)."""
+    """Запустить сайт (слушает только 127.0.0.1). С PUBLIC_URL в .env группа заходит через туннель, вход через ВК."""
     import threading
     import webbrowser
 
@@ -804,11 +804,18 @@ def web(port: int = typer.Option(8000, help="Порт"), open_browser: bool = ty
     from monitor.api.app import HOST, WEB_DIST, app as web_app
     from monitor.db import upgrade_db
 
-    upgrade_db(get_settings().database_url)
+    settings = get_settings()
+    upgrade_db(settings.database_url)
     if not (WEB_DIST / "index.html").exists():
         typer.secho("Фронтенд не собран: cd web && npm install && npm run build. Пока работает только API.",
                     fg=typer.colors.YELLOW)
     url = f"http://{HOST}:{port}"
+    if settings.public_url:
+        if not (settings.session_secret or settings.secret_key):
+            _fail("Для доступа группы нужен ключ подписи входа: monitor secret init (или SESSION_SECRET в .env)")
+        typer.echo(f"Сайт для группы: {settings.public_url} (вход через ВКонтакте). Туннель: tailscale funnel --bg {port}")
+        typer.echo(f"В приложении ВК доверенный Redirect URL: {settings.public_url.rstrip('/')}/auth/vk/callback")
+        url = settings.public_url
     typer.echo(f"Сайт: {url}")
     if open_browser:
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()

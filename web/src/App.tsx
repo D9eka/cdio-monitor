@@ -1,4 +1,4 @@
-import { Link, NavLink, Route, Routes } from "react-router-dom";
+import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import CoursePage from "./pages/Course";
 import CoursesPage from "./pages/Courses";
 import DocumentPage from "./pages/Document";
@@ -11,7 +11,10 @@ import SchedulePage from "./pages/Schedule";
 import SourcesPage from "./pages/Sources";
 import TodayPage from "./pages/Today";
 import TasksPage, { TaskPage } from "./pages/Tasks";
+import GroupPage, { JoinPage, LoginPage, NoGroupPage } from "./pages/Group";
 import { AccessDialog } from "./access";
+import { Loading } from "./components";
+import { MeProvider, useMe, useSteward } from "./session";
 
 const NAV = [
   { to: "/", label: "Сегодня" },
@@ -21,6 +24,27 @@ const NAV = [
 ];
 
 export default function App() {
+  return (
+    <MeProvider>
+      <Shell />
+    </MeProvider>
+  );
+}
+
+// Сайт для группы: без входа — страница входа, без группы — «попросите приглашение»
+function Shell() {
+  const { me } = useMe();
+  const path = useLocation().pathname;
+  if (!me) return <Loading error={null} />;
+  if (path.startsWith("/join/")) return <JoinPage />;
+  if (me.public && !me.user) return <LoginPage />;
+  if (me.public && !me.group) return <NoGroupPage />;
+  return <Site />;
+}
+
+function Site() {
+  const { me } = useMe();
+  const steward = useSteward();
   return (
     <div className="app">
       <header className="top">
@@ -35,6 +59,12 @@ export default function App() {
           ))}
         </nav>
         <SearchBox />
+        {me?.public && me.user && (
+          <Link to="/group" className="me-chip" title={me.group?.name}>
+            {me.user.photo ? <img className="avatar" src={me.user.photo} alt="" /> : <span className="avatar avatar-empty">{me.user.name[0]}</span>}
+            <span className="me-name">{me.user.name}</span>
+          </Link>
+        )}
       </header>
       <main>
         <Routes>
@@ -51,13 +81,17 @@ export default function App() {
           <Route path="/folders/:id" element={<FolderPage />} />
           <Route path="/search" element={<SearchPage />} />
           <Route path="/sources" element={<SourcesPage />} />
+          <Route path="/group" element={<GroupPage />} />
+          <Route path="/login" element={<LoginPage />} />
           <Route path="*" element={<p className="muted">Такой страницы нет.</p>} />
         </Routes>
       </main>
       <footer className="foot">
-        <Link to="/sources">Источники и доступы</Link>
+        <Link to="/sources">{steward ? "Источники и доступы" : "Источники"}</Link>
+        {" · "}
+        <Link to="/group">Группа</Link>
       </footer>
-      <AccessDialog />
+      {steward && <AccessDialog />}
     </div>
   );
 }

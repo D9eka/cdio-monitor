@@ -19,7 +19,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from monitor import access
-from monitor.api.deps import current_user, get_session, settings as get_settings
+from monitor.api.deps import Viewer, current_user, get_session, require_steward, settings as get_settings, viewer
+
+# Источники, доступы и обновление меняет только ответственный за группу
+STEWARD = [Depends(require_steward)]
 from monitor.config import Settings
 from monitor.connectors import TYPES, fields_model, get_factory
 from monitor.ingest import reassign_courses
@@ -72,7 +75,7 @@ async def _describe(settings: Settings, session: Session, source: Source) -> dic
         return await describe() if describe else None
 
 
-@router.post("/sources")
+@router.post("/sources", dependencies=STEWARD)
 def source_create(body: NewSource, request: Request, session: Session = Depends(get_session),
                   user: User = Depends(current_user), settings: Settings = Depends(get_settings)) -> dict:
     model = fields_model(body.type)
@@ -117,7 +120,7 @@ class SourceEdit(BaseModel):
     paused: bool | None = None
 
 
-@router.patch("/sources/{source_id}")
+@router.patch("/sources/{source_id}", dependencies=STEWARD)
 def source_edit(source_id: int, body: SourceEdit, session: Session = Depends(get_session),
                 user: User = Depends(current_user)) -> dict:
     source = _own(session, user, source_id)
@@ -132,7 +135,7 @@ def source_edit(source_id: int, body: SourceEdit, session: Session = Depends(get
     return {"ok": True}
 
 
-@router.delete("/sources/{source_id}")
+@router.delete("/sources/{source_id}", dependencies=STEWARD)
 def source_delete(source_id: int, session: Session = Depends(get_session), user: User = Depends(current_user)) -> dict:
     """Источник больше не обновляется и не виден в списке; собранное остаётся в курсах и поиске."""
     source = _own(session, user, source_id)
@@ -176,7 +179,7 @@ def _sync_in_background(request: Request, source_id: int) -> None:
     threading.Thread(target=run, daemon=True).start()
 
 
-@router.post("/sources/{source_id}/sync")
+@router.post("/sources/{source_id}/sync", dependencies=STEWARD)
 def source_sync(source_id: int, request: Request, session: Session = Depends(get_session),
                 user: User = Depends(current_user)) -> dict:
     source = _own(session, user, source_id)
@@ -194,7 +197,7 @@ def _live_telegram(request: Request) -> bool:
     return bool(s.tg_api_id and s.tg_session_path.with_suffix(".session").exists())
 
 
-@router.post("/sources/{source_id}/telegram-export")
+@router.post("/sources/{source_id}/telegram-export", dependencies=STEWARD)
 async def telegram_export(source_id: int, request: Request, files: list[UploadFile] = File(...),
                           session: Session = Depends(get_session), user: User = Depends(current_user),
                           settings: Settings = Depends(get_settings)) -> dict:
@@ -254,15 +257,17 @@ def _unzip(path: Path, root: Path) -> None:
 
 
 @router.get("/access")
-def access_status(session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> list[dict]:
-    return access.status(session, settings)
+def access_status(session: Session = Depends(get_session), settings: Settings = Depends(get_settings),
+                  v: Viewer = Depends(viewer)) -> list[dict]:
+    """Доступы видит только ответственный: входы и ключи — его, участникам с ними делать нечего."""
+    return access.status(session, settings) if v.steward else []
 
 
 class TokenBody(BaseModel):
     token: str
 
 
-@router.put("/access/vk")
+@router.put("/access/vk", dependencies=STEWARD)
 def access_vk(body: TokenBody, request: Request, session: Session = Depends(get_session),
               settings: Settings = Depends(get_settings)) -> dict:
     if not body.token.strip():
@@ -283,7 +288,7 @@ class AppBody(BaseModel):
     redirect_uri: str | None = None
 
 
-@router.put("/access/vk_user/app")
+@router.put("/access/vk_user/app", dependencies=STEWARD)
 def access_vk_app(body: AppBody, session: Session = Depends(get_session), settings: Settings = Depends(get_settings)) -> dict:
     """ID приложения ВК для «Войти через ВК»."""
     from monitor.connectors.vk_auth import save_app
@@ -296,7 +301,7 @@ def access_vk_app(body: AppBody, session: Session = Depends(get_session), settin
     return {"ok": True}
 
 
-@router.post("/access/{kind}/login")
+@router.post("/access/{kind}/login", dependencies=STEWARD)
 def access_login(kind: str, request: Request, settings: Settings = Depends(get_settings)) -> dict:
     if kind not in ("elearn", "lk", "kontur", "vk_user"):
         raise HTTPException(400, "С сайта так не войти")

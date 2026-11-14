@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type CourseSummary, type SourceRow, type SourceType } from "../api";
 import { CourseTag, Loading, useLoad } from "../components";
 import { AccessBlock } from "../access";
+import { useSteward } from "../session";
 import { dateTime, relative } from "../format";
 
 const STATUS: Record<string, string> = {
@@ -42,6 +43,7 @@ const TRANSCRIPT_STATUS: Record<string, string> = {
 export default function SourcesPage() {
   const { data, error, reload } = useLoad(api.sources, []);
   const courses = useLoad(api.courses, []).data ?? [];
+  const steward = useSteward();
   const syncing = data?.sources.some((s) => s.syncing?.status === "running") ?? false;
   // Пока источник обновляется, список подтягивается сам
   useEffect(() => {
@@ -53,21 +55,41 @@ export default function SourcesPage() {
   const active = courses.filter((c) => c.status !== "ignore");
   return (
     <>
-      <h2>Доступы</h2>
-      <AccessBlock onChange={reload} />
+      {steward && (
+        <>
+          <h2>Доступы</h2>
+          <AccessBlock onChange={reload} />
+        </>
+      )}
 
       <div className="section-head">
         <h2>Источники</h2>
-        <AddSource courses={active} onAdded={reload} />
+        {steward && <AddSource courses={active} onAdded={reload} />}
       </div>
+      {!steward && <p className="muted small">Источники подключает и чинит ответственный за группу.</p>}
       <div className="source-list">
-        {data.sources.map((s) => (
-          <SourceCard key={s.id} source={s} courses={active} onChange={reload} />
-        ))}
+        {data.sources.map((s) =>
+          steward ? (
+            <SourceCard key={s.id} source={s} courses={active} onChange={reload} />
+          ) : (
+            <div key={s.id} className="source-card">
+              <div className="source-head">
+                <span className="badge">{s.type_title}</span>
+                <strong>{s.name}</strong>
+                <span className={`small st-${s.status}`}>{s.paused ? "на паузе" : s.status ? STATUS[s.status] ?? s.status : "—"}</span>
+              </div>
+              <div className="muted small">{s.last_synced_at ? `обновлён ${dateTime(s.last_synced_at)}` : "ещё не обновлялся"}</div>
+            </div>
+          ),
+        )}
       </div>
 
-      <h2>Автообновление</h2>
-      <AutoSyncBlock />
+      {steward && (
+        <>
+          <h2>Автообновление</h2>
+          <AutoSyncBlock />
+        </>
+      )}
 
       <h2>Ссылки из сообщений</h2>
       <table>

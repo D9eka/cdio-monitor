@@ -43,8 +43,57 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     tg_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
+    # Вход на сайт через VK ID. Имя и фото берутся из ВК при первом входе; поменянные на сайте не затираются
+    vk_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
+    name: Mapped[str | None] = mapped_column(String(255))
+    photo_url: Mapped[str | None] = mapped_column(String(1024))
+    photo_blob_id: Mapped[int | None] = mapped_column(ForeignKey("blobs.id"))
+    profile_edited: Mapped[bool] = mapped_column(Boolean, default=False)
     role: Mapped[str] = mapped_column(String(20), default="student")  # student / teacher
     settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Group(Base):
+    """Учебная группа. Источники собирает ответственный (староста), участники читают общее.
+
+    Общие данные группы (источники, пары, сроки, задачи) хранятся под owner_id — пользователем-«хозяином
+    данных» группы; у каждого участника поверх них свой слой правок (task_states, личные event_overrides).
+    """
+
+    __tablename__ = "groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(255))
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Membership(Base):
+    __tablename__ = "memberships"
+    __table_args__ = (UniqueConstraint("group_id", "user_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    role: Mapped[str] = mapped_column(String(20), default="student")  # steward / student
+    joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Invite(Base):
+    """Ссылка-приглашение в группу: код со сроком и числом использований."""
+
+    __tablename__ = "invites"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), unique=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"), index=True)
+    role: Mapped[str] = mapped_column(String(20), default="student")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    max_uses: Mapped[int] = mapped_column(Integer, default=50)
+    uses: Mapped[int] = mapped_column(Integer, default=0)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class Credential(Base):
@@ -397,6 +446,8 @@ class EventOverride(Base):
     base_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String(20), default="active")  # active / applied / conflict / undone
     note: Mapped[str | None] = mapped_column(Text)
+    # Пусто — правка для всей группы (ответственный); иначе личная правка этого участника
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -408,6 +459,40 @@ class Reminder(Base):
     fire_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     snoozed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TaskState(Base):
+    """Личный слой участника поверх общей задачи группы: своё «сделано», свои название и срок, отметки шагов."""
+
+    __tablename__ = "task_states"
+    __table_args__ = (UniqueConstraint("user_id", "task_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), index=True)
+    status: Mapped[str | None] = mapped_column(String(20))  # своё: open / done / dismissed; пусто — как у группы
+    fields_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # title, description, deadline
+    steps_done: Mapped[list[int]] = mapped_column(JSON, default=list)  # id отмеченных шагов
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ChangeRequest(Base):
+    """Личная правка, предложенная группе: ответственный принимает (становится общей) или отклоняет."""
+
+    __tablename__ = "change_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    target: Mapped[str] = mapped_column(String(20))  # task / event
+    target_id: Mapped[int] = mapped_column(Integer)
+    fields_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # что предлагается
+    base_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # как было в момент предложения
+    note: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="open")  # open / accepted / rejected
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class LlmRun(Base):

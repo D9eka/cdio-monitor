@@ -47,7 +47,7 @@ class Calendar:
     """Пары и сроки за период с готовыми данными для ответа API: курсы, записи, оповещения."""
 
     def __init__(self, session: Session, user: User, start: datetime, end: datetime, course_id: int | None = None,
-                 active_only: bool = False):
+                 active_only: bool = False, viewer_id: int | None = None):
         self.session = session
         self.courses = {c.id: c for c in session.scalars(select(Course))}
         active = {cid for cid, c in self.courses.items() if c.current_status == "active"}
@@ -57,8 +57,9 @@ class Calendar:
                 return row["course_id"] == course_id
             return not active_only or row["course_id"] is None or row["course_id"] in active
 
-        self.pairs = [self._norm(r) for r in effective(session, user, start, end) if keep(r)]
-        self.deadlines = [self._norm(r) for r in effective(session, user, start, end, kind="deadline") if keep(r)]
+        self.pairs = [self._norm(r) for r in effective(session, user, start, end, viewer_id=viewer_id) if keep(r)]
+        self.deadlines = [self._norm(r) for r in effective(session, user, start, end, kind="deadline", viewer_id=viewer_id)
+                          if keep(r)]
         self._recordings: dict[int, list[tuple[datetime, Artifact]]] | None = None
         self._cards: list[dict] | None = None
         self._window = (start, end, course_id)
@@ -112,7 +113,7 @@ class Calendar:
         result: dict[str, Any] = {
             **{k: row[k] for k in ("id", "title", "location", "teacher", "manual", "status")},
             "kind": "pair", "starts_at": row["starts_at"], "ends_at": row["ends_at"],
-            "course": course_ref(self.courses.get(row["course_id"])), "edited": bool(row["overrides"]),
+            "course": course_ref(self.courses.get(row["course_id"])), "edited": bool(row["overrides"]), "mine": bool(row.get("mine")),
             "state": state, "online": is_online(row["location"]) or bool(alerts),
             "alert": alerts[0]["title"] if alerts else None,
             "recording": _recording_brief(self.session, recording) if recording else None,
@@ -131,7 +132,7 @@ class Calendar:
             "id": row["id"], "kind": "deadline", "title": row["title"], "due_at": row["starts_at"],
             "course": course_ref(self.courses.get(row["course_id"])), "url": meta.get("url"),
             "post_id": meta.get("item_id"),  # наша копия задания, откуда срок
-            "status": row["status"], "manual": row["manual"], "edited": bool(row["overrides"]),
+            "status": row["status"], "manual": row["manual"], "edited": bool(row["overrides"]), "mine": bool(row.get("mine")),
             "passed": row["starts_at"] <= now, "moved_from": history[-1]["was"] if history else None,
             # Срок задачи, которую нашла нейронка: ссылка на задачу, «проверь» при низкой уверенности, место на паре
             "task_id": row.get("task_id"), "check": bool(meta.get("check")), "recording": meta.get("recording"),
@@ -177,10 +178,11 @@ def _recording_brief(session: Session, art: Artifact) -> dict:
 # --- главная ---
 
 
-def today_block(session: Session, user: User, now: datetime, days_ahead: int = 7) -> dict:
+def today_block(session: Session, user: User, now: datetime, days_ahead: int = 7, viewer_id: int | None = None) -> dict:
     """«Прямо сейчас» про сегодняшний день и отдельные ближайшие события на неделю."""
     today_start, today_end = day_bounds(now)
-    cal = Calendar(session, user, today_start, today_start + timedelta(days=days_ahead + 1), active_only=True)
+    cal = Calendar(session, user, today_start, today_start + timedelta(days=days_ahead + 1), active_only=True,
+                   viewer_id=viewer_id)
     pairs = [r for r in cal.pairs if r["status"] not in GONE]
     deadlines = [r for r in cal.deadlines if r["status"] not in GONE]
 

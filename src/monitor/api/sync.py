@@ -1,8 +1,11 @@
 """Автообновление на сайте: что и когда обновлялось, кнопка «Обновить сейчас»."""
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+
+from monitor.api.deps import require_steward
 
 router = APIRouter(prefix="/api")
+STEWARD = [Depends(require_steward)]
 
 
 @router.get("/sync")
@@ -13,7 +16,7 @@ def sync_status(request: Request) -> dict:
     return {"enabled": True, "jobs": autosync.status()}
 
 
-@router.post("/sync")
+@router.post("/sync", dependencies=STEWARD)
 def sync_now(request: Request) -> dict:
     autosync = getattr(request.app.state, "autosync", None)
     if autosync is None:

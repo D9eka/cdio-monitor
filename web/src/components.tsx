@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, eventTime, fileUrl, KIND_LABEL, SOURCE_TITLE, type ArtifactInfo, type CalendarEvent, type Deadline, type Item, type Locator, type Pair, type Task } from "./api";
 import { UpdateCard } from "./cards";
+import { useSteward } from "./session";
 import { OriginButton, OriginalLink, RevisionHistory } from "./origin";
 import { dateTime, dayKey, dayLabel, duration, isoToLocalInput, localInputToIso, relative, size, time } from "./format";
 
@@ -40,6 +41,7 @@ const STATUS: Record<Pair["status"], string> = {
 
 // Пара в расписании; с editable — кнопки ручной правки
 export function PairRow({ pair, editable, onChange }: { pair: Pair; editable?: boolean; onChange?: () => void }) {
+  const steward = useSteward();
   const [mode, setMode] = useState<"view" | "move">("view");
   const [start, setStart] = useState(isoToLocalInput(pair.starts_at));
   const [place, setPlace] = useState(pair.location ?? "");
@@ -68,7 +70,8 @@ export function PairRow({ pair, editable, onChange }: { pair: Pair; editable?: b
         <div className="pair-title">
           {pair.title} <CourseTag course={pair.course} />
           {pair.status !== "ok" && <span className={`badge badge-${pair.status}`}>{STATUS[pair.status]}</span>}
-          {pair.edited && pair.status === "ok" && <span className="badge">правка</span>}
+          {pair.edited && pair.status === "ok" && !pair.mine && <span className="badge">правка</span>}
+          {pair.mine && <span className="badge badge-mine">изменено у вас</span>}
           {pair.manual && <span className="badge">вручную</span>}
         </div>
         <div className="muted">
@@ -116,6 +119,26 @@ export function PairRow({ pair, editable, onChange }: { pair: Pair; editable?: b
             {(pair.edited || pair.manual) && (
               <button className="link" disabled={busy} onClick={() => act(() => api.undo(pair.id))}>
                 {pair.manual ? "удалить" : "снять правку"}
+              </button>
+            )}
+            {!steward && pair.mine && !pair.manual && (
+              <button
+                className="link"
+                disabled={busy}
+                onClick={() =>
+                  act(() =>
+                    api.propose({
+                      target: "event",
+                      target_id: pair.id,
+                      fields:
+                        pair.status === "cancelled"
+                          ? { action: "cancel" }
+                          : { action: "edit", starts_at: pair.starts_at, location: pair.location ?? undefined },
+                    }).then(() => alert("Отправлено ответственному: после проверки правка станет общей")),
+                  )
+                }
+              >
+                предложить группе
               </button>
             )}
           </div>
@@ -429,6 +452,8 @@ export function TaskRow({ task, showCourse = true }: { task: Task; showCourse?: 
       <span className="task-body">
         <span className="task-title">
           {task.title} {showCourse && task.course && <span className="tag">{task.course.short}</span>}
+          {task.personal && <span className="badge">своя</span>}
+          {!!task.mine?.length && <span className="badge badge-mine">изменено у вас</span>}
           {task.status === "maybe" && <span className="badge badge-check">возможно</span>}
         </span>
         <span className="muted small">

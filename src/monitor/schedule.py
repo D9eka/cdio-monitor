@@ -179,9 +179,12 @@ def snapshot(event: Event) -> dict[str, Any]:
     return _iso({k: getattr(event, k) for k in IMPORTED})
 
 
-def add_override(session: Session, event: Event, action: str, fields: dict[str, Any] | None = None, note: str | None = None) -> EventOverride:
+def add_override(session: Session, event: Event, action: str, fields: dict[str, Any] | None = None, note: str | None = None,
+                 user_id: int | None = None) -> EventOverride:
+    """user_id — личная правка участника группы (видна только ему); пусто — правка для всей группы."""
     override = EventOverride(
-        event_id=event.id, action=action, fields_json=_iso(fields or {}), base_json=snapshot(event), note=note
+        event_id=event.id, action=action, fields_json=_iso(fields or {}), base_json=snapshot(event), note=note,
+        user_id=user_id,
     )
     session.add(override)
     session.flush()
@@ -208,19 +211,37 @@ def reevaluate(session: Session, event: Event) -> list[EventOverride]:
     return overrides
 
 
-def effective(session: Session, user: User, start: datetime, end: datetime, kind: str = "class") -> list[dict[str, Any]]:
-    """Итоговые события за период (пары или сроки): из источников и ручные, поверх них правки."""
+def effective(session: Session, user: User, start: datetime, end: datetime, kind: str = "class",
+              viewer_id: int | None = None) -> list[dict[str, Any]]:
+    """Итоговые события за период (пары или сроки): из источников и ручные, поверх них правки.
+
+    user — владелец данных группы; viewer_id — участник: его личные события и правки накладываются сверху,
+    а сроки задач, которые он у себя отметил сделанными или «не задание», не показываются.
+    """
+    from monitor.models import TaskState
+
     result = []
-    events = session.scalars(select(Event).where(Event.user_id == user.id, Event.kind == kind).order_by(Event.starts_at))
+    owners = {user.id} | ({viewer_id} if viewer_id else set())
+    events = session.scalars(select(Event).where(Event.user_id.in_(owners), Event.kind == kind).order_by(Event.starts_at))
+    personal = viewer_id is not None and viewer_id != user.id
+    states = {}
+    if personal and kind == "deadline":
+        states = {s.task_id: s for s in session.scalars(select(TaskState).where(TaskState.user_id == viewer_id))}
     for event in events:
         row = {"id": event.id, "kind": event.kind, **{k: getattr(event, k) for k in IMPORTED}, "course_id": event.course_id,
                "manual": event.source_id is None, "status": "ok", "overrides": [], "meta": event.meta_json or {},
                "task_id": event.task_id}
         if event.removed_at is not None:
             row["status"] = "removed"
+        row["mine"] = personal and event.user_id == viewer_id  # своё событие участника
         for o in session.scalars(
             select(EventOverride).where(EventOverride.event_id == event.id, EventOverride.status.in_(("active", "conflict")))
+            .order_by(EventOverride.user_id.is_not(None), EventOverride.id)
         ):
+            if o.user_id is not None and o.user_id != (viewer_id or user.id):
+                continue  # чужая личная правка
+            if o.user_id is not None and personal:
+                row["mine"] = True
             row["overrides"].append(o.id)
             if o.status == "conflict":
                 row["status"] = "conflict"
@@ -228,6 +249,15 @@ def effective(session: Session, user: User, start: datetime, end: datetime, kind
                 row["status"] = "cancelled" if row["status"] != "conflict" else row["status"]
             for key, value in o.fields_json.items():
                 row[key] = datetime.fromisoformat(value) if key in ("starts_at", "ends_at") and value else value
+        state = states.get(event.task_id) if event.task_id else None
+        if state is not None:
+            if state.status in ("done", "dismissed"):
+                continue  # у себя сделано или «не задание»
+            mine = state.fields_json or {}
+            if mine.get("deadline"):
+                row["starts_at"], row["mine"] = datetime.fromisoformat(mine["deadline"]), True
+            if mine.get("title"):
+                row["title"] = mine["title"]
         if start <= _aware(row["starts_at"]) < end:
             result.append(row)
     result.sort(key=lambda r: _aware(r["starts_at"]))

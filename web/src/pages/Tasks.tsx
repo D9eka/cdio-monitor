@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api, type Task, type TaskFull, type TaskStatus } from "../api";
 import { CourseTag, Loading, TaskRow, useLoad } from "../components";
 import { OriginalLink } from "../origin";
+import { useSteward } from "../session";
 import { clock, dateTime, dayLabel, isoToLocalInput, localInputToIso, relative, time } from "../format";
 
 // Список задач по группам: проверить, впереди, без срока, прошло, сделано
@@ -124,6 +125,7 @@ export function TaskPage() {
   const t = task ?? data;
   if (!t) return <Loading error={error} />;
   const save = async (body: Parameters<typeof api.editTask>[1]) => setTask(await api.editTask(t.id, body));
+  const mine = t.mine ?? [];
 
   return (
     <>
@@ -136,6 +138,7 @@ export function TaskPage() {
         {t.edited.length > 0 && <span className="small"> · поправлено вручную</span>}
       </div>
 
+      {mine.length > 0 && <MineBanner task={t} onReset={() => save({ reset: mine })} />}
       <div className="task-actions">
         {t.status !== "done" && <button className="primary" onClick={() => save({ status: "done" })}>Сделано</button>}
         {t.status === "maybe" && <button onClick={() => save({ status: "open" })}>Да, это задание</button>}
@@ -277,6 +280,8 @@ function Description({ task, onSave }: { task: TaskFull; onSave: (text: string) 
 
 function Steps({ task, onChange }: { task: TaskFull; onChange: (t: TaskFull) => void }) {
   const [text, setText] = useState("");
+  // Шаги общей задачи меняет ответственный; участник только отмечает их у себя
+  const canEdit = useSteward() || !!task.personal;
   return (
     <div className="steps">
       {task.steps.length === 0 && <p className="muted small">Шагов нет.</p>}
@@ -284,15 +289,17 @@ function Steps({ task, onChange }: { task: TaskFull; onChange: (t: TaskFull) => 
         <label key={s.id} className={`step ${s.done ? "step-done" : ""}`}>
           <input type="checkbox" checked={s.done} onChange={async () => onChange(await api.editStep(s.id, { done: !s.done }))} />
           <span>{s.text}</span>
-          <button className="link small" onClick={async (e) => {
-            e.preventDefault();
-            onChange(await api.deleteStep(s.id));
-          }}>
-            ✕
-          </button>
+          {canEdit && (
+            <button className="link small" onClick={async (e) => {
+              e.preventDefault();
+              onChange(await api.deleteStep(s.id));
+            }}>
+              ✕
+            </button>
+          )}
         </label>
       ))}
-      <form
+      {canEdit && <form
         className="inline-form"
         onSubmit={async (e) => {
           e.preventDefault();
@@ -303,7 +310,44 @@ function Steps({ task, onChange }: { task: TaskFull; onChange: (t: TaskFull) => 
       >
         <input placeholder="Добавить шаг" value={text} onChange={(e) => setText(e.target.value)} />
         <button type="submit">+</button>
-      </form>
+      </form>}
+    </div>
+  );
+}
+
+const FIELD_NAME: Record<string, string> = { title: "название", description: "описание", deadline: "срок", status: "статус" };
+
+// Участник поправил общую задачу у себя: видно что, можно вернуть как у группы или предложить группе
+function MineBanner({ task, onReset }: { task: TaskFull; onReset: () => void }) {
+  const steward = useSteward();
+  const [sent, setSent] = useState(false);
+  if (steward) return null;
+  const fields: Record<string, unknown> = {};
+  for (const key of task.mine ?? []) {
+    if (key === "deadline") fields.deadline = task.deadline;
+    else if (key === "status") fields.status = task.status;
+    else if (key === "title") fields.title = task.title;
+    else if (key === "description") fields.description = task.description;
+  }
+  return (
+    <div className="banner-mine small">
+      Изменено у вас: {(task.mine ?? []).map((k) => FIELD_NAME[k] ?? k).join(", ")}. Группа видит как было.{" "}
+      <button className="link small" onClick={onReset}>
+        вернуть как у группы
+      </button>
+      {sent ? (
+        <span className="muted"> · отправлено ответственному</span>
+      ) : (
+        <button
+          className="link small"
+          onClick={async () => {
+            await api.propose({ target: "task", target_id: task.id, fields });
+            setSent(true);
+          }}
+        >
+          предложить группе
+        </button>
+      )}
     </div>
   );
 }

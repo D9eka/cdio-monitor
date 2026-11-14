@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session, aliased, object_session
 
-from monitor.api.deps import current_user, get_session
+from monitor.api.deps import Viewer, current_user, get_session, require_steward, viewer
 from monitor.api.tasks import _hidden_courses as hidden_courses, task_dict
 from monitor.artifacts import is_pair_recording, is_recording, recording_info, recording_videos
 from monitor.models import Artifact, ArtifactSource, Chunk, Course, Event, EventOverride, Item, Link, Source, Task, TaskSource, User
@@ -123,20 +123,20 @@ def _local_start(day: date) -> datetime:
 
 
 @router.get("/today")
-def today(session: Session = Depends(get_session), user: User = Depends(current_user)) -> dict:
+def today(session: Session = Depends(get_session), v: Viewer = Depends(viewer)) -> dict:
     """Сегодняшний день, ближайшие события, последнее от преподавателей и сводка за последний день с новостями."""
     now = datetime.now(UTC)
     tomorrow = (now.astimezone(LOCAL_TZ) + timedelta(days=1)).date()
     digest = daily_digest(session, tomorrow, days=1)
     return {
-        **today_block(session, user, now),
+        **today_block(session, v.owner, now, viewer_id=v.user.id),
         "teachers": latest_teacher_actions(session, now),
         "day": digest["days"][0] if digest["days"] else None,
-        "needs_login": needs_login(session),
+        "needs_login": needs_login(session) if v.steward else [],
         # «Возможно, задание, проверь»: сомнительные находки нейронки, свежие и с несгоревшим сроком
-        "check": [task_dict(session, t) for t in session.scalars(
-            select(Task).where(Task.user_id == user.id, Task.status == "maybe").order_by(Task.created_at.desc()))
-            if _fresh(t, now) and t.course_id not in hidden_courses(session)][:10],
+        "check": [d for d in (task_dict(session, t, v=v) for t in session.scalars(
+            select(Task).where(Task.user_id == v.owner.id, Task.status == "maybe").order_by(Task.created_at.desc()))
+            if _fresh(t, now) and t.course_id not in hidden_courses(session)) if d["status"] == "maybe"][:10],
     }
 
 
@@ -182,7 +182,7 @@ def courses_list(session: Session = Depends(get_session)) -> list[dict]:
 
 
 @router.get("/courses/{course_id}")
-def course_detail(course_id: int, session: Session = Depends(get_session), user: User = Depends(current_user)) -> dict:
+def course_detail(course_id: int, session: Session = Depends(get_session), v: Viewer = Depends(viewer)) -> dict:
     """Курс и его расписание: прошедшие пары за семестр (с записью и сводкой) и 4 недели вперёд."""
     course = session.get(Course, course_id)
     if course is None:
@@ -190,7 +190,8 @@ def course_detail(course_id: int, session: Session = Depends(get_session), user:
     now = datetime.now(UTC)
     today_start, _ = day_bounds(now)
     # Назад — весь семестр: у прошедших пар записи и расшифровки; вперёд — 4 недели
-    cal = Calendar(session, user, today_start - timedelta(days=PAST_DAYS), today_start + timedelta(days=29), course_id=course_id)
+    cal = Calendar(session, v.owner, today_start - timedelta(days=PAST_DAYS), today_start + timedelta(days=29),
+                   course_id=course_id, viewer_id=v.user.id)
     folders = [a for a in session.scalars(
         select(Artifact).where(Artifact.course_id == course_id, Artifact.kind == "folder").order_by(Artifact.modified_at.desc()))
         if is_recording(a)]
@@ -205,8 +206,8 @@ def course_detail(course_id: int, session: Session = Depends(get_session), user:
         "deadlines": [cal.deadline(r, now) for r in cal.deadlines],
         "recordings": [_recording(a) for a in recordings],
         "videos": [_recording(a) for a in videos],
-        "tasks": [task_dict(session, t) for t in session.scalars(
-            select(Task).where(Task.course_id == course_id, Task.user_id == user.id)
+        "tasks": [task_dict(session, t, v=v) for t in session.scalars(
+            select(Task).where(Task.course_id == course_id, Task.user_id.in_({v.owner.id, v.user.id}))
             .order_by(Task.deadline.is_(None), Task.deadline.desc(), Task.id.desc()))],
     }
 
@@ -216,7 +217,8 @@ class StatusBody(BaseModel):
 
 
 @router.post("/courses/{course_id}/status")
-def course_status(course_id: int, body: StatusBody, session: Session = Depends(get_session)) -> dict:
+def course_status(course_id: int, body: StatusBody, session: Session = Depends(get_session),
+                  _: Viewer = Depends(require_steward)) -> dict:
     """Статус курса с сайта; null — вернуть статус из sources.yaml."""
     course = session.get(Course, course_id)
     if course is None:
@@ -350,12 +352,12 @@ def recording_save(artifact_id: int, request: Request, session: Session = Depend
 
 @router.get("/schedule")
 def schedule(start: date | None = None, days: int = 7, session: Session = Depends(get_session),
-             user: User = Depends(current_user)) -> dict:
+             v: Viewer = Depends(viewer)) -> dict:
     """Пары и сроки с даты start (по умолчанию сегодня) на days дней и звонки для сетки."""
     first = start or datetime.now(LOCAL_TZ).date()
     begin = _local_start(first)
     now = datetime.now(UTC)
-    cal = Calendar(session, user, begin, begin + timedelta(days=min(days, 62)))
+    cal = Calendar(session, v.owner, begin, begin + timedelta(days=min(days, 62)), viewer_id=v.user.id)
     return {
         "bells": [{"n": i + 1, "start": s, "end": e} for i, (s, e) in enumerate(BELLS)],
         "pairs": [cal.pair(r, now) for r in cal.pairs],
@@ -364,16 +366,18 @@ def schedule(start: date | None = None, days: int = 7, session: Session = Depend
 
 
 @router.get("/pairs/{event_id}")
-def pair_detail(event_id: int, session: Session = Depends(get_session), user: User = Depends(current_user)) -> dict:
+def pair_detail(event_id: int, session: Session = Depends(get_session), v: Viewer = Depends(viewer)) -> dict:
     """Пара целиком: ссылка для подключения, а у прошедшей — запись и что было в этот день."""
-    event = _own_event(session, user, event_id)
+    event = _own_event(session, v, event_id)
     starts = _aware(event.starts_at)
     for o in session.scalars(select(EventOverride).where(EventOverride.event_id == event_id,
                                                          EventOverride.status.in_(("active", "conflict")))):
+        if o.user_id not in (None, v.user.id):
+            continue
         if o.fields_json.get("starts_at"):
             starts = datetime.fromisoformat(o.fields_json["starts_at"])  # пару могли перенести на другой день
     day_start, _ = day_bounds(starts)
-    cal = Calendar(session, user, day_start, day_start + timedelta(days=1))
+    cal = Calendar(session, v.owner, day_start, day_start + timedelta(days=1), viewer_id=v.user.id)
     row = next((r for r in cal.pairs if r["id"] == event_id), None)
     if row is None:
         raise HTTPException(404, "Пары нет")
@@ -404,44 +408,57 @@ class DeadlineBody(BaseModel):
     url: str | None = None
 
 
-def _own_event(session: Session, user: User, event_id: int) -> Event:
+def _own_event(session: Session, v: Viewer, event_id: int) -> Event:
     event = session.get(Event, event_id)
-    if event is None or event.user_id != user.id:
+    if event is None or event.user_id not in (v.owner.id, v.user.id):
         raise HTTPException(404, "События нет")
     return event
 
 
+def _who(v: Viewer, event: Event) -> int | None:
+    """Чья правка: участник по общему событию правит только у себя, ответственный — для всех."""
+    return v.user.id if v.personal and event.user_id == v.owner.id else None
+
+
+def move_fields(event: Event, body: MoveBody) -> dict[str, Any]:
+    fields: dict[str, Any] = {k: val for k, val in body.model_dump(exclude={"note"}).items() if val is not None}
+    if "starts_at" in fields and "ends_at" not in fields and event.ends_at:
+        fields["ends_at"] = fields["starts_at"] + (_aware(event.ends_at) - _aware(event.starts_at))
+    return fields
+
+
 @router.post("/schedule/{event_id}/cancel")
 def schedule_cancel(event_id: int, body: MoveBody | None = None, session: Session = Depends(get_session),
-                    user: User = Depends(current_user)) -> dict:
-    event = _own_event(session, user, event_id)
-    add_override(session, event, "cancel", note=body.note if body else None)
+                    v: Viewer = Depends(viewer)) -> dict:
+    event = _own_event(session, v, event_id)
+    add_override(session, event, "cancel", note=body.note if body else None, user_id=_who(v, event))
     session.commit()
-    return {"ok": True}
+    return {"ok": True, "personal": _who(v, event) is not None}
 
 
 @router.post("/schedule/{event_id}/move")
 def schedule_move(event_id: int, body: MoveBody, session: Session = Depends(get_session),
-                  user: User = Depends(current_user)) -> dict:
-    event = _own_event(session, user, event_id)
-    fields: dict[str, Any] = {k: v for k, v in body.model_dump(exclude={"note"}).items() if v is not None}
-    if "starts_at" in fields and "ends_at" not in fields and event.ends_at:
-        fields["ends_at"] = fields["starts_at"] + (_aware(event.ends_at) - _aware(event.starts_at))
+                  v: Viewer = Depends(viewer)) -> dict:
+    event = _own_event(session, v, event_id)
+    fields = move_fields(event, body)
     if not fields:
         raise HTTPException(422, "Нечего менять")
-    add_override(session, event, "edit", fields, body.note)
+    add_override(session, event, "edit", fields, body.note, user_id=_who(v, event))
     session.commit()
-    return {"ok": True}
+    return {"ok": True, "personal": _who(v, event) is not None}
 
 
 @router.post("/schedule/{event_id}/undo")
-def schedule_undo(event_id: int, session: Session = Depends(get_session), user: User = Depends(current_user)) -> dict:
-    event = _own_event(session, user, event_id)
-    if event.source_id is None:
+def schedule_undo(event_id: int, session: Session = Depends(get_session), v: Viewer = Depends(viewer)) -> dict:
+    """Снять правки: участник — свои, ответственный — общие. Добавленное вручную своё событие удаляется."""
+    event = _own_event(session, v, event_id)
+    who = _who(v, event)
+    if event.source_id is None and (event.user_id == v.user.id or v.steward):
         session.delete(event)  # событие, добавленное вручную
     else:
+        mine = EventOverride.user_id == who if who is not None else EventOverride.user_id.is_(None)
         for o in session.scalars(select(EventOverride).where(
-                EventOverride.event_id == event_id, EventOverride.status.in_(("active", "conflict")))):
+                EventOverride.event_id == event_id, EventOverride.status.in_(("active", "conflict")), mine)):
             o.status = "undone"
         reevaluate(session, event)
     session.commit()
@@ -449,18 +466,19 @@ def schedule_undo(event_id: int, session: Session = Depends(get_session), user: 
 
 
 @router.post("/schedule")
-def schedule_add(body: AddBody, session: Session = Depends(get_session), user: User = Depends(current_user)) -> dict:
-    event = Event(user_id=user.id, kind="class", meta_json={}, **body.model_dump())
+def schedule_add(body: AddBody, session: Session = Depends(get_session), v: Viewer = Depends(viewer)) -> dict:
+    """Ответственный добавляет пару группе, участник — себе."""
+    event = Event(user_id=v.owner.id if v.steward else v.user.id, kind="class", meta_json={}, **body.model_dump())
     session.add(event)
     session.commit()
     return {"id": event.id}
 
 
 @router.post("/deadlines")
-def deadline_add(body: DeadlineBody, session: Session = Depends(get_session), user: User = Depends(current_user)) -> dict:
-    """Срок, которого нет ни в одном источнике: сказали на паре, написали в MAX."""
-    event = Event(user_id=user.id, kind="deadline", title=body.title, starts_at=body.due_at, course_id=body.course_id,
-                  meta_json={"url": body.url} if body.url else {})
+def deadline_add(body: DeadlineBody, session: Session = Depends(get_session), v: Viewer = Depends(viewer)) -> dict:
+    """Срок, которого нет ни в одном источнике: сказали на паре, написали в MAX. Участник добавляет себе."""
+    event = Event(user_id=v.owner.id if v.steward else v.user.id, kind="deadline", title=body.title,
+                  starts_at=body.due_at, course_id=body.course_id, meta_json={"url": body.url} if body.url else {})
     session.add(event)
     session.commit()
     return {"id": event.id}

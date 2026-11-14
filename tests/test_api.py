@@ -125,7 +125,7 @@ def test_file_range(client):
 def test_schedule_edits_through_api(client):
     c, factory = client
     [pair] = c.get("/api/schedule").json()["pairs"]
-    assert c.post(f"/api/schedule/{pair['id']}/cancel", json={}).json() == {"ok": True}
+    assert c.post(f"/api/schedule/{pair['id']}/cancel", json={}).json() == {"ok": True, "personal": False}
     assert c.get("/api/schedule").json()["pairs"][0]["status"] == "cancelled"
     c.post(f"/api/schedule/{pair['id']}/undo")
     new_start = (datetime.now(UTC) + timedelta(days=1)).replace(microsecond=0)
