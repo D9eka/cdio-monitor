@@ -93,18 +93,28 @@ def is_recording(art: Artifact) -> bool:
     return recording_info(art) is not None
 
 
+VIDEO_CATEGORIES = ("pair", "material", "consultation", "other")
+
+
 def is_pair_recording(art: Artifact) -> bool:
-    """Запись самой пары (BBB, Толк), а не видео с YouTube или RuTube по ссылке из поста."""
-    return is_recording(art) and "external_video" not in (art.meta_json or {})
+    """Запись самой пары (BBB, Толк или загруженная с категорией pair), а не доп. видео."""
+    info = recording_info(art)
+    if info is None:
+        return False
+    cat = info.get("category")
+    if cat is not None:
+        return cat == "pair"
+    return "external_video" not in (art.meta_json or {})
 
 
 def recording_videos(session: Session, folder: Artifact) -> list[Artifact]:
-    """Видео записи в порядке для плеера и расшифровки: сначала то, где есть звук.
+    """Видео и аудио записи в порядке для плеера и расшифровки: сначала то, где есть звук.
 
     У BBB звук идёт с камерой (video-0, webcams), а демонстрация экрана (deskshare) беззвучная.
     Есть ли звук, выясняет расшифровка и запоминает в meta.audio; до этого решает имя файла.
     """
-    videos = [a for a in session.scalars(select(Artifact).where(Artifact.parent_id == folder.id, Artifact.kind == "video"))
+    videos = [a for a in session.scalars(select(Artifact).where(
+        Artifact.parent_id == folder.id, Artifact.kind.in_(("video", "audio"))))
               if a.blob_id is not None and a.removed_at is None]
     videos.sort(key=lambda a: ((a.meta_json or {}).get("audio") is False, not (a.title or "").startswith("video-0"),
                                "deskshare" in (a.title or ""), a.title or ""))

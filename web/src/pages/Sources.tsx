@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type CourseSummary, type SourceRow, type SourceType } from "../api";
+import { Link, useSearchParams } from "react-router-dom";
+import { api, VIDEO_CATEGORY_LABEL, type CourseSummary, type SourceRow, type SourceType } from "../api";
+import { AddVideoForm } from "../AddVideoForm";
 import { CourseTag, Loading, useLoad } from "../components";
 import { AccessBlock } from "../access";
 import { useSteward } from "../session";
-import { dateTime, relative } from "../format";
+import { dateTime, duration, relative } from "../format";
 
 const STATUS: Record<string, string> = {
   ok: "работает",
@@ -40,17 +42,37 @@ const TRANSCRIPT_STATUS: Record<string, string> = {
   failed: "ошибка",
 };
 
+const STAGE_LABEL: Record<string, string> = {
+  queued: "в очереди",
+  downloading: "скачивается",
+  compressing: "сжатие 720p",
+  extracting: "извлечение звука",
+  transcribing: "расшифровка GPU",
+  done: "готово",
+  failed: "ошибка",
+};
+
 export default function SourcesPage() {
   const { data, error, reload } = useLoad(api.sources, []);
   const courses = useLoad(api.courses, []).data ?? [];
   const steward = useSteward();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const vkOk = searchParams.get("vk") === "ok";
+  const vkError = searchParams.get("vk_error");
+  const clearVkNotice = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("vk");
+    next.delete("vk_error");
+    setSearchParams(next, { replace: true });
+  };
   const syncing = data?.sources.some((s) => s.syncing?.status === "running") ?? false;
-  // Пока источник обновляется, список подтягивается сам
+  const transcribing = data?.transcribe_queue.some((t) => t.status === "queued" || t.status === "running") ?? false;
+  // Пока источник обновляется или идёт расшифровка, список подтягивается сам
   useEffect(() => {
-    if (!syncing) return;
-    const timer = setInterval(reload, 3000);
+    if (!syncing && !transcribing) return;
+    const timer = setInterval(reload, 2500);
     return () => clearInterval(timer);
-  }, [syncing, reload]);
+  }, [syncing, transcribing, reload]);
   if (!data) return <Loading error={error} />;
   const active = courses.filter((c) => c.status !== "ignore");
   return (
@@ -58,6 +80,22 @@ export default function SourcesPage() {
       {steward && (
         <>
           <h2>Доступы</h2>
+          {vkOk && (
+            <p className="st-ok small">
+              Вход через ВКонтакте выполнен, ключ сохранён и будет продлеваться автоматически.{" "}
+              <button type="button" className="link small" onClick={clearVkNotice}>
+                скрыть
+              </button>
+            </p>
+          )}
+          {vkError && (
+            <p className="error small">
+              Ошибка входа ВКонтакте: {vkError}{" "}
+              <button type="button" className="link small" onClick={clearVkNotice}>
+                скрыть
+              </button>
+            </p>
+          )}
           <AccessBlock onChange={reload} />
         </>
       )}
@@ -104,7 +142,44 @@ export default function SourcesPage() {
         </tbody>
       </table>
 
-      <h2>Расшифровка записей пар</h2>
+      <div className="section-head">
+        <h2>Расшифровка записей пар</h2>
+        {steward && <AddVideoForm courses={active} onAdded={reload} />}
+      </div>
+      {data.transcribe_queue.length > 0 && (
+        <div className="queue-list">
+          {data.transcribe_queue.map((t) => (
+            <Link key={t.folder_id} to={`/recordings/${t.folder_id}`} className="file">
+              <span>{t.status === "done" ? "✓" : t.status === "failed" ? "✕" : "⏳"}</span>
+              <span>{t.title}</span>
+              <span className={`small ${t.status === "failed" ? "error" : t.status === "done" ? "st-ok" : "muted"}`}>
+                {STAGE_LABEL[t.stage] ?? t.stage}
+                {t.progress != null && t.status === "running" ? ` ${t.progress}%` : ""}
+                {t.error ? `: ${t.error}` : ""}
+              </span>
+            </Link>
+          ))}
+        </div>
+      )}
+      {data.recent_uploads.length > 0 && (
+        <>
+          <h3>Добавленные видео</h3>
+          <div className="queue-list">
+            {data.recent_uploads.map((r) => (
+              <Link key={r.id} to={`/recordings/${r.id}`} className="file">
+                <span>🎬</span>
+                <span>{r.title}</span>
+                {r.course && <CourseTag course={r.course} />}
+                {r.category && <span className="badge">{VIDEO_CATEGORY_LABEL[r.category]}</span>}
+                <span className="muted small">
+                  {duration(r.duration_s)}
+                  {r.transcript_status ? ` · ${TRANSCRIPT_STATUS[r.transcript_status] ?? r.transcript_status}` : ""}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </>
+      )}
       <table>
         <tbody>
           {data.transcripts.map((t) => (
@@ -116,7 +191,9 @@ export default function SourcesPage() {
           ))}
         </tbody>
       </table>
-      <p className="muted small">Расшифровать: monitor transcribe (видеокарта). Толк: monitor tolk login, затем monitor tolk transcripts.</p>
+      <p className="muted small">
+        Пакетно: monitor transcribe (видеокарта), один файл: monitor transcribe-file путь. Толк: monitor tolk login, затем monitor tolk transcripts.
+      </p>
 
       <h2>Текст из файлов</h2>
       <table>

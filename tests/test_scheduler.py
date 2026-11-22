@@ -17,7 +17,7 @@ def make(engine, tmp_path, minutes=60):
 
 def test_default_jobs_without_telegram_api(engine, tmp_path):
     auto = make(engine, tmp_path)
-    assert list(auto.jobs) == ["sources", "links", "texts", "schedule", "recheck", "video_copies"]  # нет ключа нейронки
+    assert list(auto.jobs) == ["sources", "links", "texts", "schedule", "recheck", "video_copies", "keepalive"]  # нет ключа нейронки
     assert auto.jobs["sources"][0].every_minutes == 60 and auto.jobs["schedule"][0].every_minutes == 360
 
 

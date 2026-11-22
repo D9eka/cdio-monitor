@@ -1,17 +1,39 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, eventTime, type CalendarEvent, type CourseDetail, type CourseStatus, type Item } from "../api";
+import {
+  api,
+  eventTime,
+  VIDEO_CATEGORY_LABEL,
+  type CalendarEvent,
+  type CourseDetail,
+  type CourseStatus,
+  type Item,
+  type RecordingSummary,
+} from "../api";
+import { AddVideoForm } from "../AddVideoForm";
 import { DeadlineCard, FileRow, ItemCard, Loading, PairCard, TaskRow, useLoad } from "../components";
 import { day, dayKey, dayLabel, duration } from "../format";
+import { useSteward } from "../session";
 
 type Tab = "feed" | "tasks" | "materials" | "recordings" | "schedule";
 
 const STATUS_LABEL: Record<CourseStatus, string> = { active: "Активный", archive: "В архиве", ignore: "Игнор" };
 
+function RecordingBadge({ r }: { r: RecordingSummary }) {
+  if (r.transcribing && (r.transcribing.status === "queued" || r.transcribing.status === "running")) {
+    const pct = r.transcribing.progress != null ? ` ${r.transcribing.progress}%` : "";
+    return <span className="badge badge-ai">идёт{pct}</span>;
+  }
+  if (r.transcript_status === "ok") return <span className="badge badge-added">текст</span>;
+  if (r.transcript_status === "failed") return <span className="badge badge-cancelled">ошибка</span>;
+  return null;
+}
+
 export default function CoursePage() {
   const id = Number(useParams().id);
   const [tab, setTab] = useState<Tab>("feed");
   const { data, error, reload } = useLoad(() => api.course(id), [id]);
+  const steward = useSteward();
   if (!data) return <Loading error={error} />;
   const ahead = data.pairs.filter((p) => p.state !== "past").length + data.deadlines.filter((d) => !d.passed).length;
 
@@ -53,11 +75,17 @@ export default function CoursePage() {
       {tab === "materials" && <Materials id={id} />}
       {tab === "recordings" && (
         <div>
-          {data.recordings.length === 0 && <p className="muted">Записей пар нет.</p>}
+          {steward && (
+            <div className="toolbar">
+              <AddVideoForm fixedCourseId={id} pairs={data.pairs} onAdded={reload} />
+            </div>
+          )}
+          {data.recordings.length === 0 && data.videos.length === 0 && <p className="muted">Записей пар нет.</p>}
           {data.recordings.map((r) => (
             <Link key={r.id} to={`/recordings/${r.id}`} className="file">
               <span>🎬</span>
               <span>{r.title}</span>
+              <RecordingBadge r={r} />
               <span className="muted">
                 {r.start && day(r.start)} {duration(r.duration_s)}
               </span>
@@ -65,11 +93,13 @@ export default function CoursePage() {
           ))}
           {data.videos.length > 0 && (
             <>
-              <h3>Видео по ссылкам из постов</h3>
+              <h3>Дополнительные видео и ссылки</h3>
               {data.videos.map((v) => (
                 <Link key={v.id} to={`/recordings/${v.id}`} className="file">
                   <span>📺</span>
                   <span>{v.title}</span>
+                  {v.category && <span className="badge">{VIDEO_CATEGORY_LABEL[v.category]}</span>}
+                  <RecordingBadge r={v} />
                   <span className="muted">{duration(v.duration_s)}</span>
                 </Link>
               ))}

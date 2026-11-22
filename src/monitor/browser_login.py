@@ -8,6 +8,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+import sys
 from typing import Any
 
 
@@ -15,19 +16,50 @@ class LoginError(Exception):
     pass
 
 
+def _bring_windows_to_front(profile_dir: Path | None = None) -> None:
+    """На Windows принудительно показывает окно Chrome/Edge (даже если сервер запущен из фонового процесса)."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        SW_RESTORE = 9
+
+        # Показываем окна Chrome/Edge, созданные недавно (если процесс унаследовал SW_HIDE)
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def cb(hwnd, _):
+            cls = ctypes.create_unicode_buffer(128)
+            user32.GetClassNameW(hwnd, cls, 128)
+            if cls.value == "Chrome_WidgetWin_1":
+                title = ctypes.create_unicode_buffer(256)
+                user32.GetWindowTextW(hwnd, title, 256)
+                if title.value and ("urfu" in title.value.lower() or "vk" in title.value.lower()
+                                    or "вход" in title.value.lower() or "keycloak" in title.value.lower()
+                                    or "google chrome" in title.value.lower() or "about:blank" in title.value.lower()):
+                    user32.ShowWindow(hwnd, SW_RESTORE)
+                    user32.SetForegroundWindow(hwnd)
+            return True
+
+        user32.EnumWindows(cb, 0)
+    except Exception:
+        pass
+
+
 async def launch(p, channel: str = "auto", headless: bool = False, user_data_dir: Path | None = None):
     """(browser или None, context). С user_data_dir профиль постоянный: сессия переживает перезапуск."""
     from playwright.async_api import Error as PlaywrightError
 
+    args = [] if headless else ["--window-position=120,80", "--window-size=1100,820"]
     for candidate in ("chrome", "msedge") if channel == "auto" else (channel,):
         try:
             if user_data_dir is not None:
                 user_data_dir.mkdir(parents=True, exist_ok=True)
                 context = await p.chromium.launch_persistent_context(
-                    str(user_data_dir), channel=candidate, headless=headless
+                    str(user_data_dir), channel=candidate, headless=headless, args=args,
                 )
                 return None, context
-            browser = await p.chromium.launch(channel=candidate, headless=headless)
+            browser = await p.chromium.launch(channel=candidate, headless=headless, args=args)
             return browser, await browser.new_context()
         except PlaywrightError:
             continue
@@ -52,7 +84,14 @@ async def wait_for_login(
         browser, context = await launch(p, channel, headless=False, user_data_dir=user_data_dir)
         try:
             page = context.pages[0] if context.pages else await context.new_page()
-            await page.goto(start_url)
+            await page.bring_to_front()
+            _bring_windows_to_front(user_data_dir)
+            try:
+                await page.goto(start_url, wait_until="domcontentloaded", timeout=60_000)
+            except Exception:
+                # Сайт может долго редиректить (например, SSO или VPN): оставляем окно открытым пользователю
+                pass
+            _bring_windows_to_front(user_data_dir)
             loop = asyncio.get_running_loop()
             deadline = loop.time() + timeout
             while True:

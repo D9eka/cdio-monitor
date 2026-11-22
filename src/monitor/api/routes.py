@@ -12,9 +12,12 @@ from pydantic import BaseModel
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session, aliased, object_session
 
-from monitor.api.deps import Viewer, current_user, get_session, require_steward, viewer
+from monitor.api.deps import Viewer, current_user, get_session, require_steward, settings as get_settings, viewer
+from monitor.api.recordings import get_queue
 from monitor.api.tasks import _hidden_courses as hidden_courses, task_dict
 from monitor.artifacts import is_pair_recording, is_recording, recording_info, recording_videos
+from monitor.config import Settings
+from monitor.llm import configured as llm_configured
 from monitor.models import Artifact, ArtifactSource, Chunk, Course, Event, EventOverride, Item, Link, Source, Task, TaskSource, User
 from monitor.pairs import Calendar, day_bounds, needs_login, today_block
 from monitor.schedule import BELLS, LOCAL_TZ, add_override, reevaluate
@@ -182,7 +185,7 @@ def courses_list(session: Session = Depends(get_session)) -> list[dict]:
 
 
 @router.get("/courses/{course_id}")
-def course_detail(course_id: int, session: Session = Depends(get_session), v: Viewer = Depends(viewer)) -> dict:
+def course_detail(course_id: int, request: Request, session: Session = Depends(get_session), v: Viewer = Depends(viewer)) -> dict:
     """Курс и его расписание: прошедшие пары за семестр (с записью и сводкой) и 4 недели вперёд."""
     course = session.get(Course, course_id)
     if course is None:
@@ -193,10 +196,12 @@ def course_detail(course_id: int, session: Session = Depends(get_session), v: Vi
     cal = Calendar(session, v.owner, today_start - timedelta(days=PAST_DAYS), today_start + timedelta(days=29),
                    course_id=course_id, viewer_id=v.user.id)
     folders = [a for a in session.scalars(
-        select(Artifact).where(Artifact.course_id == course_id, Artifact.kind == "folder").order_by(Artifact.modified_at.desc()))
+        select(Artifact).where(Artifact.course_id == course_id, Artifact.kind == "folder", Artifact.removed_at.is_(None))
+        .order_by(Artifact.modified_at.desc()))
         if is_recording(a)]
+    q = get_queue(request)
     recordings = [a for a in folders if is_pair_recording(a)]
-    videos = [a for a in folders if not is_pair_recording(a)]  # видео по ссылкам из постов (YouTube, RuTube…)
+    videos = [a for a in folders if not is_pair_recording(a)]  # видео по ссылкам и доп. видео курса
     return {
         **_course(course),
         "teacher": course.teacher,
@@ -204,8 +209,8 @@ def course_detail(course_id: int, session: Session = Depends(get_session), v: Vi
         "status_config": course.status,
         "pairs": [cal.pair(r, now, details=True) for r in cal.pairs],
         "deadlines": [cal.deadline(r, now) for r in cal.deadlines],
-        "recordings": [_recording(a) for a in recordings],
-        "videos": [_recording(a) for a in videos],
+        "recordings": [_recording(a, queue=q) for a in recordings],
+        "videos": [_recording(a, queue=q) for a in videos],
         "tasks": [task_dict(session, t, v=v) for t in session.scalars(
             select(Task).where(Task.course_id == course_id, Task.user_id.in_({v.owner.id, v.user.id}))
             .order_by(Task.deadline.is_(None), Task.deadline.desc(), Task.id.desc()))],
@@ -272,9 +277,18 @@ def course_materials(course_id: int, session: Session = Depends(get_session)) ->
 # --- запись пары ---
 
 
-def _recording(a: Artifact, courses: dict[int, Course] | None = None) -> dict:
+def _recording(a: Artifact, courses: dict[int, Course] | None = None, queue=None) -> dict:
     info = recording_info(a) or {}
-    return {**_artifact(a, courses), "start": info.get("start"), "duration_s": info.get("duration_s")}
+    tr = info.get("transcript") or {}
+    return {
+        **_artifact(a, courses),
+        "start": info.get("start"),
+        "duration_s": info.get("duration_s"),
+        "category": info.get("category"),
+        "event_id": info.get("event_id"),
+        "transcript_status": tr.get("status"),
+        "transcribing": queue.state(a.id) if queue is not None else None,
+    }
 
 
 def _transcript(session: Session, folder: Artifact) -> dict | None:
@@ -287,6 +301,7 @@ def _transcript(session: Session, folder: Artifact) -> dict | None:
         "status": info.get("status"),
         "source": info.get("source"),
         "model": info.get("model"),
+        "language": info.get("language"),
         "error": info.get("error"),
         "markers": info.get("markers") or [],
         "llm": (info.get("llm") or {}).get("tasks"),  # задания, которые нейронка нашла в речи
@@ -296,13 +311,18 @@ def _transcript(session: Session, folder: Artifact) -> dict | None:
 
 
 @router.get("/recordings/{artifact_id}")
-def recording(artifact_id: int, session: Session = Depends(get_session)) -> dict:
+def recording(
+    artifact_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
     folder = session.get(Artifact, artifact_id)
-    if folder is None or not is_recording(folder):
+    if folder is None or folder.removed_at is not None or not is_recording(folder):
         raise HTTPException(404, "Записи нет")
     _, courses = _maps(session)
     children = list(session.scalars(select(Artifact).where(Artifact.parent_id == folder.id)))
-    videos = recording_videos(session, folder)  # сначала видео со звуком: у BBB демонстрация экрана беззвучная
+    videos = recording_videos(session, folder)  # сначала видео/аудио со звуком: у BBB демонстрация экрана беззвучная
     slides, texts = [], {}
     for a in children:
         meta = a.meta_json or {}
@@ -315,16 +335,29 @@ def recording(artifact_id: int, session: Session = Depends(get_session)) -> dict
     slides.sort(key=lambda s: s["n"])
     for s in slides:
         s["text_id"] = texts.get(s["n"])
+    q = get_queue(request)
+    info = recording_info(folder) or {}
+    event_id = info.get("event_id")
+    pair_ref = None
+    if event_id:
+        ev = session.get(Event, event_id)
+        if ev is not None:
+            pair_ref = {"id": ev.id, "title": ev.title, "starts_at": _aware(ev.starts_at)}
     return {
-        **_recording(folder, courses),
+        **_recording(folder, courses, queue=q),
         "playback": (folder.meta_json or {}).get("playback"),
         "transcript": _transcript(session, folder),
+        "summary": info.get("summary"),
+        "pair": pair_ref,
         "videos": [_artifact(v) for v in videos],
         "slides": slides,
         # Видео по ссылке из поста: откуда, описание, превью и копия по просьбе
         "external": (folder.meta_json or {}).get("external_video"),
+        "upload": (folder.meta_json or {}).get("upload"),
         "thumbnail_id": next((a.id for a in children if (a.meta_json or {}).get("thumbnail") and a.blob_id), None),
         "save": (folder.meta_json or {}).get("save"),
+        "whisper_available": q.engine_factory(settings) is not None,
+        "llm_available": getattr(request.app.state, "llm_factory", None) is not None or llm_configured(settings),
     }
 
 
@@ -488,7 +521,8 @@ def deadline_add(body: DeadlineBody, session: Session = Depends(get_session), v:
 
 
 @router.get("/sources")
-def sources_status(session: Session = Depends(get_session)) -> dict:
+def sources_status(request: Request, session: Session = Depends(get_session),
+                   settings: Settings = Depends(get_settings)) -> dict:
     items = dict(session.execute(select(Item.source_id, func.count()).group_by(Item.source_id)).all())
     result = []
     from monitor.api.sources import SYNCING
@@ -511,12 +545,23 @@ def sources_status(session: Session = Depends(get_session)) -> dict:
     files = Counter((a.external_key or "telegram:").split(":", 1)[0] + "|" + a.status for a in arts)
     texts = Counter(((a.meta_json or {}).get("normalized") or {}).get("status", "pending")
                     for a in arts if a.blob_id is not None and a.removed_at is None)
+    rec_folders = _recording_folders(session)
+    q = get_queue(request)
+    _, courses_map = _maps(session)
+    uploads = sorted(
+        [a for a in rec_folders if "upload" in (a.meta_json or {})],
+        key=lambda a: a.created_at or datetime.min.replace(tzinfo=UTC),
+        reverse=True,
+    )[:20]
     return {
         "sources": result,
         "links": [{"kind": k, "status": st, "count": n} for (k, st), n in sorted(links.items())],
         "files": [{"origin": key.split("|")[0], "status": key.split("|")[1], "count": n} for key, n in sorted(files.items())],
         "texts": [{"status": st, "count": n} for st, n in texts.most_common()],
-        "transcripts": _transcripts_summary(_recording_folders(session)),
+        "transcripts": _transcripts_summary(rec_folders),
+        "transcribe_queue": q.active_list(),
+        "recent_uploads": [_recording(a, courses_map, queue=q) for a in uploads],
+        "whisper_available": q.engine_factory(settings) is not None,
     }
 
 

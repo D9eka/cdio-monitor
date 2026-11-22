@@ -6,6 +6,8 @@ const STATE: Record<Access["state"], string> = { ok: "работает", expired
 // Вход или ключ для одного доступа: окно браузера на этом компьютере или поле для ключа
 function AccessAction({ a, onDone }: { a: Access; onDone: () => void }) {
   const [token, setToken] = useState("");
+  const [lkCookies, setLkCookies] = useState("");
+  const [vkUrl, setVkUrl] = useState("");
   const [login, setLogin] = useState(a.login);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -45,33 +47,178 @@ function AccessAction({ a, onDone }: { a: Access; onDone: () => void }) {
       </form>
     );
   if (a.method === "command") return <code className="small">monitor login</code>;
+  if (a.method === "vk_login")
+    return (
+      <span className="inline-form">
+        <input placeholder="ID приложения ВК" value={appId} onChange={(e) => setAppId(e.target.value)} inputMode="numeric" />
+        <button
+          className="primary"
+          disabled={login.status === "running"}
+          onClick={async () => {
+            setError(null);
+            if (!appId.trim()) {
+              setError("Введите ID приложения ВК");
+              return;
+            }
+            try {
+              await api.setVkApp(appId);
+              if (a.has_https_callback) {
+                window.location.href = `/api/access/vk_user/start?app_id=${encodeURIComponent(appId.trim())}`;
+              } else {
+                setLogin(await api.login(a.kind));
+              }
+            } catch (err) {
+              setError((err as Error).message);
+            }
+          }}
+        >
+          {login.status === "running" ? "Окно входа открыто…" : "Войти через ВК"}
+        </button>
+        {login.status === "running" && (
+          <button
+            type="button"
+            className="link small"
+            onClick={async () => {
+              setLogin(await api.resetLogin(a.kind));
+            }}
+          >
+            сбросить
+          </button>
+        )}
+        {!a.has_https_callback && (
+          <details className="small" style={{ margin: 0, padding: "2px 8px" }}>
+            <summary>или в этом браузере</summary>
+            <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 6 }}>
+              <a
+                href={`/api/access/vk_user/start?app_id=${encodeURIComponent(appId.trim())}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                ↗ Открыть вход ВК в новой вкладке
+              </a>
+              <span className="muted">
+                После подтверждения ВК перекинет на <code>https://localhost/?code=…</code> (страница покажет ошибку — это нормально).
+                Скопируйте адрес из адресной строки целиком и вставьте сюда:
+              </span>
+              <form
+                className="inline-form"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setError(null);
+                  try {
+                    await api.finishVkUrl(vkUrl);
+                    setVkUrl("");
+                    setSaved(true);
+                    onDone();
+                  } catch (err) {
+                    setError((err as Error).message);
+                  }
+                }}
+              >
+                <input
+                  placeholder="https://localhost/?code=..."
+                  value={vkUrl}
+                  onChange={(e) => setVkUrl(e.target.value)}
+                  required
+                />
+                <button type="submit">Сохранить</button>
+              </form>
+              {saved && <span className="st-ok">Сохранено!</span>}
+            </div>
+          </details>
+        )}
+        {login.status === "failed" && <span className="error small">{login.error}</span>}
+        {error && <span className="error small">{error}</span>}
+      </span>
+    );
   return (
     <span className="inline-form">
-      {a.method === "vk_login" && (
-        <input placeholder="ID приложения ВК" value={appId} onChange={(e) => setAppId(e.target.value)} inputMode="numeric" />
-      )}
       <button
         className="primary"
         disabled={login.status === "running"}
         onClick={async () => {
           setError(null);
           try {
-            if (a.method === "vk_login") await api.setVkApp(appId);
             setLogin(await api.login(a.kind));
           } catch (err) {
             setError((err as Error).message);
           }
         }}
       >
-        {login.status === "running" ? "Окно входа открыто…" : a.method === "vk_login" ? "Войти через ВК" : "Войти"}
+        {login.status === "running" ? "Окно входа открыто…" : "Войти"}
       </button>
+      {login.status === "running" && (
+        <button
+          type="button"
+          className="link small"
+          onClick={async () => {
+            setLogin(await api.resetLogin(a.kind));
+          }}
+        >
+          сбросить
+        </button>
+      )}
+      {a.kind === "lk" && (
+        <details className="small" style={{ margin: 0, padding: "2px 8px" }}>
+          <summary>или из этого браузера</summary>
+          <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 6 }}>
+            <a href="https://istudent.urfu.ru/student/keycloak-login" target="_blank" rel="noreferrer">
+              ↗ Открыть ЛК УрФУ в новой вкладке
+            </a>
+            <span className="muted">
+              Войдите в ЛК, затем нажмите F12 → «Приложение» (Application) → «Файлы cookie» (Cookies) → <code>https://istudent.urfu.ru</code> → скопируйте значение <code>keycloakAccessToken</code> и вставьте ниже:
+            </span>
+            <form
+              className="inline-form"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setError(null);
+                try {
+                  await api.setLkCookies(lkCookies);
+                  setLkCookies("");
+                  setSaved(true);
+                  onDone();
+                } catch (err) {
+                  setError((err as Error).message);
+                }
+              }}
+            >
+              <input
+                type="password"
+                placeholder="keycloakAccessToken или строка Cookie"
+                value={lkCookies}
+                onChange={(e) => setLkCookies(e.target.value)}
+                required
+              />
+              <button type="submit">Сохранить</button>
+            </form>
+            {saved && <span className="st-ok">Сохранено!</span>}
+          </div>
+        </details>
+      )}
       {login.status === "failed" && <span className="error small">{login.error}</span>}
       {error && <span className="error small">{error}</span>}
     </span>
   );
 }
 
-// Все доступы на странице «Источники»
+function AccessNote({ a }: { a: Access }) {
+  if (!a.note && !a.help_links?.length) return null;
+  return (
+    <div className="muted small access-note">
+      {a.note && <div>{a.note}</div>}
+      {a.help_links && a.help_links.length > 0 && (
+        <div className="links" style={{ marginTop: 4 }}>
+          {a.help_links.map((l) => (
+            <a key={l.url} href={l.url} target="_blank" rel="noreferrer">
+              ↗ {l.label}
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 export function AccessBlock({ onChange }: { onChange?: () => void }) {
   const [list, setList] = useState<Access[] | null>(null);
   const load = () => api.access().then(setList);
@@ -97,7 +244,7 @@ export function AccessBlock({ onChange }: { onChange?: () => void }) {
           ) : a.state !== "ok" ? (
             <AccessAction a={a} onDone={done} />
           ) : null}
-          {a.note && a.state !== "ok" && <div className="muted small access-note">{a.note}</div>}
+          {(a.state !== "ok" || a.note?.startsWith("Внимание")) && <AccessNote a={a} />}
         </div>
       ))}
     </div>
@@ -137,7 +284,7 @@ export function AccessDialog() {
             <strong>{a.title}</strong>
             <span className="small st-error">{STATE[a.state]}</span>
             <AccessAction a={a} onDone={load} />
-            {a.note && <div className="muted small access-note">{a.note}</div>}
+            <AccessNote a={a} />
           </div>
         ))}
         <div className="inline-form">

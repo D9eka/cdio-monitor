@@ -11,6 +11,7 @@ import binascii
 import hashlib
 import re
 import secrets
+from pathlib import Path
 from urllib.parse import unquote, urlencode
 
 import httpx
@@ -57,10 +58,16 @@ def parse_token_url(text: str, base_url: str, passport: str) -> str:
     return parts[1]
 
 
-async def login_browser(base_url: str, channel: str = "auto", timeout: float = 600) -> str:
+async def login_browser(
+    base_url: str,
+    channel: str = "auto",
+    timeout: float = 600,
+    user_data_dir: Path | None = None,
+) -> str:
     """Открывает окно браузера на странице входа и сам забирает токен, когда вход завершён.
 
-    Профиль браузера временный: после закрытия куки SSO не остаются.
+    При передаче user_data_dir использует общий постоянный профиль (например data/browser/urfu),
+    чтобы не вводить логин и пароль УрФУ повторно.
     """
     from playwright.async_api import async_playwright
 
@@ -78,7 +85,7 @@ async def login_browser(base_url: str, channel: str = "auto", timeout: float = 6
 
     async with async_playwright() as p:
         try:
-            browser, context = await launch(p, channel)
+            browser, context = await launch(p, channel, user_data_dir=user_data_dir)
         except LoginError as exc:
             raise AuthError(f"{exc}. Войдите вручную: monitor elearn login --manual") from exc
         try:
@@ -99,19 +106,23 @@ async def login_browser(base_url: str, channel: str = "auto", timeout: float = 6
                     await route.fulfill(response=resp)
 
             await context.route("**/admin/tool/mobile/launch.php*", on_launch)
-            page = await context.new_page()
+            page = context.pages[0] if context.pages else await context.new_page()
+            await page.bring_to_front()
             # Запасные места, где может показаться адрес: переход по ссылке и сообщение в консоли
             page.on("request", lambda r: check(r.url))
             page.on("console", lambda m: check(m.text))
             page.on("close", closed)
-            browser.on("disconnected", closed)
+            if browser is not None:
+                browser.on("disconnected", closed)
+            else:
+                context.on("close", closed)
 
-            await page.goto(launch_url(base_url, passport))
+            await page.goto(launch_url(base_url, passport), wait_until="domcontentloaded", timeout=60_000)
             text = await asyncio.wait_for(found, timeout)
         except TimeoutError as exc:
             raise AuthError("Вход не завершён за отведённое время") from exc
         finally:
-            await browser.close()
+            await (browser.close() if browser is not None else context.close())
     return parse_token_url(text, base_url, passport)
 
 

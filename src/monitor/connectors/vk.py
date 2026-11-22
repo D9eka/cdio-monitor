@@ -282,12 +282,12 @@ def check_token(token: str, http: httpx.Client | None = None) -> str | None:
     return None
 
 
-def vk_token(session: Session | None, settings: Settings, user: bool = True) -> str | None:
+def vk_token(session: Session | None, settings: Settings, user: bool = True, *, raise_transient: bool = False) -> str | None:
     """Ключ для API ВК: после «Войти через ВК» — ключ пользователя (он читает и стену), иначе сервисный."""
     if session is not None and settings.secret_key and user:
         from monitor.connectors.vk_auth import user_token
 
-        token = user_token(session, settings)
+        token = user_token(session, settings, raise_transient=raise_transient)
         if token:
             return token
     if session is not None and settings.secret_key:
@@ -314,4 +314,4 @@ class VkSession:
 @asynccontextmanager
 async def connector_factory(settings: Settings, session: Session | None = None, transport=None):
     async with httpx.AsyncClient(timeout=httpx.Timeout(30, connect=10), transport=transport) as http:
-        yield VkSession(VkApi(http, vk_token(session, settings) or "", delay=0 if transport else 0.35))
+        yield VkSession(VkApi(http, vk_token(session, settings, raise_transient=True) or "", delay=0 if transport else 0.35))

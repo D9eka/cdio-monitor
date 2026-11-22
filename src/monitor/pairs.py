@@ -61,6 +61,7 @@ class Calendar:
         self.deadlines = [self._norm(r) for r in effective(session, user, start, end, kind="deadline", viewer_id=viewer_id)
                           if keep(r)]
         self._recordings: dict[int, list[tuple[datetime, Artifact]]] | None = None
+        self._recordings_by_event: dict[int, list[Artifact]] | None = None
         self._cards: list[dict] | None = None
         self._window = (start, end, course_id)
 
@@ -71,16 +72,32 @@ class Calendar:
 
     # --- записи и новости ---
 
+    def _load_recordings(self) -> None:
+        if self._recordings is not None:
+            return
+        self._recordings = defaultdict(list)
+        self._recordings_by_event = defaultdict(list)
+        for a in self.session.scalars(select(Artifact).where(Artifact.kind == "folder", Artifact.removed_at.is_(None))):
+            info = recording_info(a)
+            if not info:
+                continue
+            if info.get("event_id"):
+                self._recordings_by_event[int(info["event_id"])].append(a)
+            if info.get("start") and a.course_id:
+                self._recordings[a.course_id].append((aware(datetime.fromisoformat(info["start"])), a))
+
     def recordings(self) -> dict[int, list[tuple[datetime, Artifact]]]:
-        if self._recordings is None:
-            self._recordings = defaultdict(list)
-            for a in self.session.scalars(select(Artifact).where(Artifact.kind == "folder", Artifact.removed_at.is_(None))):
-                info = recording_info(a)
-                if info and info.get("start") and a.course_id:
-                    self._recordings[a.course_id].append((aware(datetime.fromisoformat(info["start"])), a))
+        self._load_recordings()
+        assert self._recordings is not None
         return self._recordings
 
     def recording_for(self, row: dict) -> Artifact | None:
+        self._load_recordings()
+        assert self._recordings_by_event is not None
+        direct = list(self._recordings_by_event.get(row["id"], []))
+        if direct:
+            direct.sort(key=lambda a: ((recording_info(a) or {}).get("transcript") or {}).get("status") != "ok")
+            return direct[0]
         if not row["course_id"]:
             return None
         end = row["ends_at"] or row["starts_at"] + timedelta(minutes=90)

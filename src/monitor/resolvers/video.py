@@ -11,7 +11,6 @@
 """
 
 import asyncio
-import hashlib
 import json
 import logging
 import re
@@ -31,6 +30,7 @@ from monitor.config import Settings
 from monitor.http import Forbidden, HttpSource
 from monitor.models import Artifact, ArtifactSource
 from monitor.resolvers.base import NoAccess, NotARecording
+from monitor.storage import file_sha256
 from monitor.transcribe.engine import Segment
 from monitor.transcribe.run import save_transcript, transcript_of
 
@@ -304,7 +304,7 @@ async def _save_one(session: Session, settings: Settings, folder: Artifact, down
         if needs_remux(path):
             path = remux_to_mp4(path, tmp / "video-remux.mp4")
         mime = "video/webm" if path.suffix == ".webm" else "video/mp4"
-        sha = hashlib.sha256(path.read_bytes()).hexdigest() if path.stat().st_size < 64 * 1024 * 1024 else None
+        sha = file_sha256(path)
         place = session.scalar(select(ArtifactSource).where(ArtifactSource.artifact_id == folder.id).limit(1))
         origin = Origin(source_id=place.source_id, item_id=place.item_id, link_id=place.link_id, course_id=folder.course_id)
         sync = ArtifactSync(session, settings)

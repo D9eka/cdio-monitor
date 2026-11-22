@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy.orm import Session
 
 from monitor.config import Settings
-from monitor.lk.client import COOKIES_KIND, LK_URL, LkClient, SessionExpired, make_http
+from monitor.lk.client import COOKIES_KIND, LK_SESSION, LK_URL, LkClient, SessionExpired, make_http
 from monitor.models import User
 from monitor.schedule import Entry, ImportStats, ensure_source, import_entries, parse_week
 from monitor.secrets import get_secret
@@ -55,14 +55,23 @@ async def sync_schedule(session: Session, settings: Settings, client: LkClient, 
 
 async def sync_from_lk(session: Session, settings: Settings, user: User, weeks_ahead: int = 4, transport=None,
                        weeks_back: int = 1) -> ImportStats:
-    """Расписание с сохранённым входом в ЛК. Нет входа — RuntimeError; сессия истекла — SessionExpired,
-    и источник получает статус auth_expired (сайт попросит войти заново)."""
+    """Расписание с сохранённым входом в ЛК.
+
+    Через LK_SESSION автоматически сохраняет свежие Set-Cookie и при протухании пробует тихо
+    обновить сессию через постоянный профиль data/browser/lk. Статус auth_expired ставится,
+    только если тихое обновление не помогло.
+    """
     cookies = get_secret(session, settings, user.id, COOKIES_KIND, LK_URL)
-    if cookies is None:
+    if cookies is None and not LK_SESSION.has_profile(settings):
         raise RuntimeError("Нет входа в ЛК. Выполните: monitor lk login")
     try:
-        async with make_http(cookies, transport) as http:
-            return await sync_schedule(session, settings, LkClient(http), user, weeks_ahead, weeks_back)
+        return await LK_SESSION.run_with_refresh(
+            session,
+            settings,
+            lambda http: sync_schedule(session, settings, LkClient(http), user, weeks_ahead, weeks_back),
+            user_id=user.id,
+            transport=transport,
+        )
     except SessionExpired:
         session.rollback()
         ensure_source(session, user).last_status = "auth_expired"

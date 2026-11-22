@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -303,17 +304,145 @@ def access_vk_app(body: AppBody, session: Session = Depends(get_session), settin
 
 @router.post("/access/{kind}/login", dependencies=STEWARD)
 def access_login(kind: str, request: Request, settings: Settings = Depends(get_settings)) -> dict:
-    if kind not in ("elearn", "lk", "kontur", "vk_user"):
+    from monitor.sessions import get_provider
+
+    provider = get_provider(kind)
+    if provider is None or provider.method not in ("browser", "vk_login"):
         raise HTTPException(400, "С сайта так не войти")
     autosync = getattr(request.app.state, "autosync", None)
-    jobs = {"elearn": "sources", "lk": "schedule", "kontur": None, "vk_user": "sources"}
 
     def done(k: str) -> None:
-        if autosync is not None and jobs[k]:
-            autosync.run_soon(jobs[k])
+        if autosync is not None and provider.sync_job:
+            autosync.run_soon(provider.sync_job)
 
     try:
         state = access.start_login(kind, settings, _factory(request), on_done=done)
-    except SecretsError as exc:
+    except (SecretsError, ValueError) as exc:
         raise HTTPException(400, str(exc)) from exc
     return {"status": state.status, "error": state.error}
+
+
+@router.post("/access/{kind}/reset", dependencies=STEWARD)
+def access_reset(kind: str) -> dict:
+    """Сбросить зависший статус окна входа, чтобы можно было запустить вход заново."""
+    st = access.LOGINS.state(kind)
+    st.status, st.error = "idle", None
+    return {"status": "idle", "error": None}
+
+
+@router.get("/access/vk_user/start", dependencies=STEWARD)
+def access_vk_user_start(
+    request: Request,
+    app_id: str | None = None,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+):
+    """Вход ВК прямо в текущем браузере пользователя: через PUBLIC_URL (HTTPS) или https://localhost."""
+    from monitor.connectors.vk_auth import DEFAULT_REDIRECT, app_settings, begin_web_login, save_app
+
+    if app_id:
+        try:
+            save_app(session, settings, app_id)
+            session.commit()
+        except (SecretsError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+    app = app_settings(session, settings)
+    if not app.get("app_id"):
+        raise HTTPException(400, "Сначала впишите ID приложения ВК")
+    if settings.public_url and settings.public_url.startswith("https://"):
+        redirect_uri = f"{settings.public_url.rstrip('/')}/api/access/vk_user/callback"
+    else:
+        # VK ID принимает только https:// в доверенных Redirect URL
+        saved_redir = app.get("redirect_uri") or ""
+        redirect_uri = saved_redir if saved_redir.startswith("https://") else DEFAULT_REDIRECT
+    return RedirectResponse(begin_web_login(app["app_id"], redirect_uri), status_code=302)
+
+
+class VkFinishBody(BaseModel):
+    url: str
+
+
+@router.post("/access/vk_user/finish", dependencies=STEWARD)
+async def access_vk_user_finish(
+    body: VkFinishBody,
+    request: Request,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Завершить вход ВК из текущего браузера, вставив итоговый URL https://localhost/?code=..."""
+    from monitor.connectors.vk_auth import VkAuthError, finish_pasted_url
+
+    try:
+        info = await finish_pasted_url(session, settings, body.url)
+    except (VkAuthError, SecretsError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    autosync = getattr(request.app.state, "autosync", None)
+    if autosync is not None:
+        autosync.run_soon("sources")
+    return {"ok": True, **info}
+
+
+@router.get("/access/vk_user/callback")
+async def access_vk_user_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    device_id: str = "",
+    error: str | None = None,
+    error_description: str | None = None,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+):
+    """Возврат браузера от id.vk.com после подтверждения доступа: сохраняем токен и возвращаемся на /sources."""
+    from urllib.parse import quote
+
+    from monitor.connectors.vk_auth import VkAuthError, finish_web_login
+
+    try:
+        await finish_web_login(
+            session,
+            settings,
+            code=code,
+            state=state,
+            device_id=device_id,
+            error=error,
+            error_description=error_description,
+        )
+    except (VkAuthError, SecretsError) as exc:
+        return RedirectResponse(f"/sources?vk_error={quote(str(exc)[:250])}", status_code=302)
+    autosync = getattr(request.app.state, "autosync", None)
+    if autosync is not None:
+        autosync.run_soon("sources")
+    return RedirectResponse("/sources?vk=ok", status_code=302)
+
+
+class CookiesBody(BaseModel):
+    cookies: str
+
+
+@router.put("/access/lk", dependencies=STEWARD)
+def access_lk_manual(
+    body: CookiesBody,
+    request: Request,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Запасной вход в ЛК УрФУ прямо из текущего браузера: вставить Cookie или keycloakAccessToken."""
+    from monitor.lk.client import COOKIES_KIND, LK_URL, parse_manual_cookies
+    from monitor.models import Source
+    from monitor.secrets import check_key, put_secret
+    from monitor.sources_config import ensure_owner
+
+    try:
+        check_key(settings)
+        cookies_json = parse_manual_cookies(body.cookies)
+    except (SecretsError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    put_secret(session, settings, ensure_owner(session, settings.owner_tg_id).id, COOKIES_KIND, LK_URL, cookies_json)
+    for s in session.scalars(select(Source).where(Source.type == "lk", Source.last_status == "auth_expired")):
+        s.last_status = None
+    session.commit()
+    autosync = getattr(request.app.state, "autosync", None)
+    if autosync is not None:
+        autosync.run_soon("schedule")
+    return {"ok": True}

@@ -29,6 +29,9 @@ dependencies = [
     "yt-dlp>=2026.10.26",
     "openai>=1.50",
     "python-multipart>=0.0.33",
+    "faster-whisper>=1.1.0",
+    "nvidia-cublas-cu12>=12.4",
+    "nvidia-cudnn-cu12>=9.1",
 ]
 
 [project.scripts]
@@ -46,3 +49,6 @@ packages = ["src/monitor"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.uv]
+required-environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]

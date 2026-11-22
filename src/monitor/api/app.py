@@ -17,7 +17,7 @@ from sqlalchemy.exc import OperationalError
 
 from monitor import auth
 from monitor.api import auth as auth_api
-from monitor.api import changes, documents, files, origin, posts, routes, sources, sync, tasks
+from monitor.api import changes, documents, files, origin, posts, recordings, routes, sources, sync, tasks
 
 # Жёстко, не настройкой: без входа сайт не должен быть доступен из сети
 HOST = "127.0.0.1"
@@ -94,6 +94,7 @@ async def guard(request: Request, call_next):
 app.include_router(auth_api.router)
 app.include_router(changes.router)
 app.include_router(routes.router)
+app.include_router(recordings.router)
 app.include_router(files.router)
 app.include_router(sync.router)
 app.include_router(documents.router)

@@ -68,6 +68,9 @@ class AutoSync:
         self.add("schedule", "Расписание из ЛК", RARE_HOURS * 60, sync_lk)
         self.add("recheck", "Обновления на Яндекс.Диске", RARE_HOURS * 60, recheck_yadisk)
         self.add("video_copies", "Копии видео по просьбе", VIDEO_COPY_MINUTES, save_video_copies, own_lock=True)
+        if self.settings.token_keepalive_minutes > 0:
+            self.add("keepalive", "Поддержание доступов (токены и сессии)",
+                     self.settings.token_keepalive_minutes, keepalive_tokens, own_lock=True)
         from monitor.llm import configured
 
         if self.settings.auto_llm and configured(self.settings):
@@ -256,12 +259,18 @@ def _mark_expired(session_factory: sessionmaker[Session], source_type: str) -> N
 def transcribe_new(settings: Settings, session_factory: sessionmaker[Session]) -> str:
     """Одна новая запись за прогон (за AUTO_RESOLVE_DAYS), видеокарта остальное время свободна."""
     from monitor.transcribe.engine import find_whisper
+    from monitor.transcribe.queue import GPU_LOCK
     from monitor.transcribe.run import transcribe_pending
 
     engine = find_whisper(settings)
     if engine is None:
         raise RuntimeError("whisper.cpp не собран или нет модели: см. docs/ACCESS.md")
-    stats = transcribe_pending(session_factory, settings.blobs_dir, engine, limit=1, since=fresh_since(settings))
+    if not GPU_LOCK.acquire(blocking=False):
+        return "видеокарта занята ручной расшифровкой"
+    try:
+        stats = transcribe_pending(session_factory, settings.blobs_dir, engine, limit=1, since=fresh_since(settings))
+    finally:
+        GPU_LOCK.release()
     return ", ".join(f"{k} {v}" for k, v in stats.statuses.items()) or "новых записей нет"
 
 
@@ -271,3 +280,23 @@ def save_video_copies(settings: Settings, session_factory: sessionmaker[Session]
 
     counts = save_queued(session_factory, settings, limit=1)
     return ", ".join(f"{k} {v}" for k, v in counts.items()) or "очередь пуста"
+
+
+def keepalive_tokens(settings: Settings, session_factory: sessionmaker[Session]) -> str:
+    """Универсальное превентивное продление токенов и сессий всех зарегистрированных провайдеров."""
+    from monitor.sessions import list_providers
+
+    async def run() -> list[str]:
+        parts: list[str] = []
+        for provider in list_providers():
+            try:
+                res = await provider.keepalive(session_factory, settings)
+                if res:
+                    parts.append(f"{provider.kind}: {res}")
+            except Exception as exc:
+                log.warning("Keepalive %s: %s", provider.kind, exc)
+                parts.append(f"{provider.kind}: ошибка ({exc})")
+        return parts
+
+    parts = asyncio.run(run())
+    return "; ".join(parts) or "продлевать нечего"

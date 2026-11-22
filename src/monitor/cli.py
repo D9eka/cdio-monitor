@@ -352,9 +352,9 @@ def lk_login(browser: str = typer.Option("auto", "--browser", help="auto, chrome
         check_key(settings)
     except SecretsError as exc:
         _fail(str(exc))
-    typer.echo("Открываю окно входа в ЛК. Войдите через SSO УрФУ, окно закроется само.")
+    typer.echo("Открываю окно входа в ЛК. Войдите через SSO УрФУ (поставьте «Запомнить меня» для автопродления), окно закроется само.")
     try:
-        cookies = asyncio.run(login_browser(browser))
+        cookies = asyncio.run(login_browser(browser, settings=settings))
     except LoginError as exc:
         _fail(f"Вход не выполнен: {exc}")
     upgrade_db(settings.database_url)
@@ -639,6 +639,145 @@ def transcribe(
                f"; {fmt_duration(stats.audio_seconds)} записи за {fmt_duration(stats.work_seconds)}")
 
 
+@app.command("transcribe-file")
+def transcribe_file(
+    path: Path = typer.Argument(..., help="Путь к локальному видео или аудио"),
+    language: str = typer.Option("ru", "--language", "-l", help="Язык речи: ru, auto или en"),
+    fmt: str = typer.Option("txt", "--format", "-f", help="Формат вывода: txt (с таймкодами), plain, srt или md"),
+    out: Path | None = typer.Option(None, "--out", "-o", help="Сохранить текст в файл; без него — вывести в консоль"),
+    save: bool = typer.Option(False, "--save", help="Сохранить видео и расшифровку в базу Монитора"),
+    compress: bool = typer.Option(True, "--compress/--no-compress", help="При --save: сжать тяжёлое видео до 720p"),
+    course: str | None = typer.Option(None, "--course", help="Ключ курса из sources.yaml (при --save)"),
+    title: str | None = typer.Option(None, "--title", help="Название записи (по умолчанию имя файла)"),
+    category: str = typer.Option("pair", "--category", help="Категория: pair, material, consultation, other"),
+) -> None:
+    """Быстро расшифровать один локальный видео- или аудиофайл на видеокарте."""
+    import mimetypes
+    import shutil
+    import tempfile
+    import time
+    import uuid
+
+    from sqlalchemy import select
+
+    from monitor.artifacts import VIDEO_CATEGORIES
+    from monitor.db import make_session_factory, upgrade_db
+    from monitor.models import Artifact, ArtifactEvent, ArtifactVersion, Blob, Course
+    from monitor.storage import BlobStore
+    from monitor.transcribe.engine import LANGUAGES, find_whisper
+    from monitor.transcribe.media import compress_video, needs_compression, probe_media
+    from monitor.transcribe.run import call_engine, format_transcript, paragraphs, save_transcript
+
+    if not path.exists():
+        _fail(f"Файл не найден: {path}")
+    if language not in LANGUAGES:
+        _fail(f"Язык должен быть одним из: {', '.join(LANGUAGES)}")
+    if fmt not in ("txt", "plain", "srt", "md"):
+        _fail("Формат должен быть одним из: txt, plain, srt, md")
+    if category not in VIDEO_CATEGORIES:
+        _fail(f"Категория должна быть одной из: {', '.join(VIDEO_CATEGORIES)}")
+
+    settings = get_settings()
+    engine = find_whisper(settings)
+    if engine is None:
+        _fail(f"whisper.cpp не найден ({settings.whisper_cli}) или нет модели ({settings.whisper_model}). См. docs/ACCESS.md")
+
+    info = probe_media(path)
+    if not info.has_audio:
+        _fail("В файле нет звуковой дорожки")
+
+    clean_title = (title or "").strip() or path.stem
+    last = {"stage": None, "pct": -1}
+
+    def on_progress(stage: str, pct: int | None) -> None:
+        if stage != last["stage"]:
+            last["stage"] = stage
+            last["pct"] = -1
+            names = {"extracting": "Извлекаю звук...", "transcribing": "Расшифровываю..."}
+            typer.echo(names.get(stage, stage), err=True)
+        if pct is not None and pct >= last["pct"] + 10:
+            last["pct"] = pct
+            typer.echo(f"  {pct}%", err=True)
+
+    started = time.monotonic()
+    segments = call_engine(engine, path, language=language, on_progress=on_progress)
+    took = time.monotonic() - started
+    paras = paragraphs(segments)
+    text = format_transcript(paras, fmt, title=clean_title)
+
+    if save:
+        upgrade_db(settings.database_url)
+        store = BlobStore(settings.blobs_dir)
+        tmp_dir = Path(tempfile.mkdtemp(prefix="cli-upload-", dir=settings.tmp_dir if settings.tmp_dir.exists() else None))
+        try:
+            src_to_store = path
+            move = False
+            if compress and info.has_video and needs_compression(info):
+                typer.echo("Сжимаю видео до 720p...", err=True)
+                out_mp4 = tmp_dir / f"{path.stem}.mp4"
+                compress_video(path, out_mp4)
+                if out_mp4.exists() and out_mp4.stat().st_size < path.stat().st_size:
+                    src_to_store = out_mp4
+                    move = True
+            sha, target = store.put_file(src_to_store, move=move)
+            size = target.stat().st_size
+            mime = mimetypes.guess_type(src_to_store.name)[0] or ("video/mp4" if info.has_video else "audio/mpeg")
+            with make_session_factory()() as session:
+                course_id = session.scalar(select(Course.id).where(Course.key == course)) if course else None
+                if course and course_id is None:
+                    _fail(f"Курс с ключом «{course}» не найден")
+                now = datetime.now(UTC)
+                uid = uuid.uuid4().hex
+                folder = Artifact(
+                    external_key=f"upload:{uid}",
+                    kind="folder",
+                    title=clean_title,
+                    course_id=course_id,
+                    status="stored",
+                    modified_at=now,
+                    meta_json={
+                        "recording": {"start": None, "end": None, "duration_s": info.duration_s, "category": category},
+                        "upload": {"filename": path.name, "uploaded_at": now.isoformat(), "language": language, "size": size},
+                    },
+                )
+                session.add(folder)
+                session.flush()
+                blob = session.scalar(select(Blob).where(Blob.sha256 == sha))
+                if blob is None:
+                    blob = Blob(sha256=sha, size=size, mime=mime, storage_path=str(target))
+                    session.add(blob)
+                    session.flush()
+                child = Artifact(
+                    external_key=f"upload:{uid}:media",
+                    kind="video" if info.has_video else "audio",
+                    title=src_to_store.name,
+                    mime=mime,
+                    size=size,
+                    blob_id=blob.id,
+                    parent_id=folder.id,
+                    course_id=course_id,
+                    status="stored",
+                    meta_json={"audio": True},
+                )
+                session.add(child)
+                session.flush()
+                session.add(ArtifactVersion(artifact_id=child.id, blob_id=blob.id, sha256=sha, size=size))
+                session.add(ArtifactEvent(artifact_id=folder.id, kind="added", details_json={"upload": True}))
+                save_transcript(session, folder, segments, "whisper", sha, engine.name, took, language=language)
+                session.commit()
+                typer.echo(f"Сохранено в Монитор: /recordings/{folder.id}", err=True)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    typer.echo(f"Готово за {fmt_duration(took)}: абзацев {len(paras)}", err=True)
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        typer.echo(f"Текст сохранён: {out}", err=True)
+    else:
+        typer.echo(text)
+
+
 llm_app = typer.Typer(help="Нейронка: разбор постов и пар, задачи, что скачивать", no_args_is_help=True)
 app.add_typer(llm_app, name="llm")
 
@@ -741,7 +880,7 @@ def llm_cost() -> None:
     if not u["tasks"]:
         typer.echo("Нейронку ещё не вызывали")
         return
-    names = {"post": "посты", "transcript": "пары"}
+    names = {"post": "посты", "transcript": "пары", "recording_summary": "конспекты"}
     for task, t in u["tasks"].items():
         typer.echo(f"{names.get(task, task)}: вызовов {t['calls']}, вход {t['prompt']:,} (из кэша {t['cached']:,}), "
                    f"ответ {t['completion']:,} токенов, ошибок {t['errors']}, ≈{t['rub']} ₽".replace(",", " "))

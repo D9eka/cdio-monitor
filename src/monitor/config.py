@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -48,13 +49,24 @@ class Settings(BaseSettings):
     tessdata_dir: Path = Path("data/tessdata")  # модели rus и eng; нет папки — модели самого Tesseract
     ocr_langs: str = "rus+eng"
 
-    # Расшифровка пар: whisper.cpp, собранный под видеокарту (Vulkan), см. docs/ACCESS.md
+    # Расшифровка пар: auto выбирает faster-whisper (CUDA), иначе whisper.cpp (Vulkan/CUDA), см. docs/ACCESS.md
+    whisper_backend: Literal["auto", "faster_whisper", "whisper_cpp"] = "auto"
+    whisper_device: str = "cuda"
+    whisper_compute_type: str = "int8_float16"
+    whisper_batch_size: int = 16
+    whisper_beam_size: int = 1
+    whisper_ct2_model: str = "large-v3-turbo"
     whisper_cli: Path = Path("data/whisper/bin/whisper-cli.exe")
     whisper_model: Path = Path("data/whisper/models/ggml-large-v3-turbo.bin")
     whisper_vad_model: Path | None = Path("data/whisper/models/ggml-silero-v5.1.2.bin")
     whisper_threads: int = 4  # потоки процессора на то, что не ушло на видеокарту
     # Автообновление само расшифровывает новые записи. По умолчанию нет: это часы работы видеокарты
     auto_transcribe: bool = False
+
+    # Автоматическое поддержание токенов и кук (ВК, ЛК УрФУ и любые внешние провайдеры)
+    token_keepalive_minutes: int = 40
+    # Постоянный профиль браузера data/browser/lk для тихого авто-продления сессии ЛК (Keycloak «Запомнить меня»)
+    lk_persistent_profile: bool = True
 
     # Доступ из интернета (этап 12): адрес туннеля, например https://pc.tailnet.ts.net. Пусто — сайт только для этого ПК,
     # без входа. Задан — вход через VK ID обязателен для всех, даже для запросов с localhost (их шлёт туннель)

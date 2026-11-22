@@ -223,7 +223,47 @@ export type CourseSummary = CourseRef & {
   upcoming_pairs: number;
 };
 
-export type RecordingSummary = ArtifactInfo & { start: string | null; duration_s: number | null };
+export type VideoCategory = "pair" | "material" | "consultation" | "other";
+
+export const VIDEO_CATEGORY_LABEL: Record<VideoCategory, string> = {
+  pair: "Запись пары",
+  material: "Лекция / материал",
+  consultation: "Консультация",
+  other: "Другое",
+};
+
+export type TranscribeLanguage = "ru" | "auto" | "en";
+
+export type TranscribeState = {
+  folder_id: number;
+  title: string;
+  status: "queued" | "running" | "done" | "failed";
+  stage: "queued" | "downloading" | "compressing" | "extracting" | "transcribing" | "done" | "failed";
+  progress: number | null;
+  language: string;
+  error: string | null;
+  updated_at: string;
+};
+
+export type RecordingSummaryData = {
+  v: number;
+  sha: string | null;
+  model: string;
+  overview: string;
+  chapters: { t: number; title: string }[];
+  key_points: string[];
+  terms: string[];
+  at: string;
+};
+
+export type RecordingSummary = ArtifactInfo & {
+  start: string | null;
+  duration_s: number | null;
+  category?: VideoCategory | null;
+  event_id?: number | null;
+  transcript_status?: string | null;
+  transcribing?: TranscribeState | null;
+};
 
 export type CourseDetail = CourseRef & {
   teacher: string | null;
@@ -232,7 +272,7 @@ export type CourseDetail = CourseRef & {
   pairs: Pair[];
   deadlines: Deadline[];
   recordings: RecordingSummary[];
-  videos: RecordingSummary[]; // видео по ссылкам из постов
+  videos: RecordingSummary[]; // видео по ссылкам и доп. видео курса
   tasks: Task[];
 };
 
@@ -243,9 +283,14 @@ export type Recording = RecordingSummary & {
   videos: ArtifactInfo[];
   slides: { id: number; n: number; shown: [number, number][]; text_id: number | null }[];
   transcript: Transcript | null;
+  summary: RecordingSummaryData | null;
+  pair: { id: number; title: string; starts_at: string } | null;
   external: { site: string; url: string; uploader: string | null; published: string | null; description: string; language: string | null } | null;
+  upload: { filename?: string; url?: string; uploaded_at: string; language?: string; size?: number } | null;
   thumbnail_id: number | null;
   save: { status: "queued" | "saving" | "done" | "failed"; requested_at?: string; error?: string; by?: "user" | "llm"; reason?: string } | null;
+  whisper_available: boolean;
+  llm_available: boolean;
 };
 
 export type SourceRow = {
@@ -279,6 +324,8 @@ export type Access = {
   state: "ok" | "expired" | "missing";
   method: "browser" | "token" | "command" | "vk_login";
   app_id?: string | null; // vk_user: ID приложения ВК
+  has_https_callback?: boolean;
+  help_links?: { label: string; url: string }[];
   note: string | null;
   needed: boolean; // есть источники, которым этот доступ нужен
   login: { status: "idle" | "running" | "done" | "failed"; error: string | null };
@@ -293,6 +340,9 @@ export type SourcesStatus = {
   files: { origin: string; status: string; count: number }[];
   texts: { status: string; count: number }[];
   transcripts: { status: string; count: number; hours: number }[];
+  transcribe_queue: TranscribeState[];
+  recent_uploads: RecordingSummary[];
+  whisper_available: boolean;
 };
 
 export type SyncJob = {
@@ -359,6 +409,74 @@ export const api = {
   recording: (id: number) => request<Recording>(`/api/recordings/${id}`),
   schedule: (start: string, days = 7) => request<Week>(`/api/schedule?start=${start}&days=${days}`),
   saveVideo: (id: number) => post<{ save: Recording["save"]; started: boolean }>(`/api/recordings/${id}/save`),
+  uploadRecording: (
+    file: File,
+    opts: {
+      title?: string;
+      course_id?: number;
+      event_id?: number;
+      category?: VideoCategory;
+      language?: TranscribeLanguage;
+      compress?: boolean;
+      transcribe_now?: boolean;
+    },
+    onProgress?: (pct: number) => void,
+  ) =>
+    new Promise<{ id: number; title: string; transcribing: TranscribeState }>((resolve, reject) => {
+      const form = new FormData();
+      form.append("file", file);
+      if (opts.title) form.append("title", opts.title);
+      if (opts.course_id != null) form.append("course_id", String(opts.course_id));
+      if (opts.event_id != null) form.append("event_id", String(opts.event_id));
+      if (opts.category) form.append("category", opts.category);
+      if (opts.language) form.append("language", opts.language);
+      form.append("compress", String(opts.compress ?? true));
+      form.append("transcribe_now", String(opts.transcribe_now ?? true));
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/recordings/upload");
+      xhr.upload.onprogress = (ev) => {
+        if (onProgress && ev.lengthComputable && ev.total > 0) {
+          onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      };
+      xhr.onload = () => {
+        try {
+          const data = JSON.parse(xhr.responseText || "{}");
+          if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+          else reject(new Error(data.detail ?? `Ошибка ${xhr.status}`));
+        } catch {
+          reject(new Error(`Ошибка ${xhr.status}`));
+        }
+      };
+      xhr.onerror = () => reject(new Error("Ошибка сети при загрузке файла"));
+      xhr.send(form);
+    }),
+  addRecordingFromUrl: (body: {
+    url: string;
+    title?: string;
+    course_id?: number;
+    event_id?: number;
+    category?: VideoCategory;
+    language?: TranscribeLanguage;
+    compress?: boolean;
+    transcribe_now?: boolean;
+  }) => post<{ id: number; title: string; transcribing: TranscribeState }>("/api/recordings/from-url", body),
+  editRecording: (
+    id: number,
+    body: {
+      title?: string;
+      course_id?: number;
+      clear_course?: boolean;
+      event_id?: number;
+      clear_event?: boolean;
+      category?: VideoCategory;
+    },
+  ) => patch<{ ok: boolean }>(`/api/recordings/${id}`, body),
+  startTranscribe: (id: number, language: TranscribeLanguage = "ru") =>
+    post<{ transcribing: TranscribeState }>(`/api/recordings/${id}/transcribe`, { language }),
+  summarizeRecording: (id: number, force = false) =>
+    post<{ summary: RecordingSummaryData }>(`/api/recordings/${id}/summarize`, { force }),
+  deleteRecording: (id: number) => request<{ ok: boolean }>(`/api/recordings/${id}`, { method: "DELETE" }),
   pair: (id: number) => request<Pair>(`/api/pairs/${id}`),
   setCourseStatus: (id: number, status: CourseStatus | null) =>
     post<{ status: CourseStatus }>(`/api/courses/${id}/status`, { status }),
@@ -388,8 +506,12 @@ export const api = {
   },
   access: () => request<Access[]>("/api/access"),
   login: (kind: string) => post<Access["login"]>(`/api/access/${kind}/login`),
+  resetLogin: (kind: string) => post<Access["login"]>(`/api/access/${kind}/reset`),
+  setLkCookies: (cookies: string) =>
+    request("/api/access/lk", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cookies }) }),
   setVkApp: (app_id: string) =>
     request(`/api/access/vk_user/app`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ app_id }) }),
+  finishVkUrl: (url: string) => post<{ ok: boolean; user_id?: number; scope?: string }>("/api/access/vk_user/finish", { url }),
   setVkToken: (token: string) => request(`/api/access/vk`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) }),
   post: (id: number) => request<Post>(`/api/items/${id}`),
   folder: (id: number) => request<Folder>(`/api/folders/${id}`),
@@ -408,6 +530,8 @@ export const api = {
 };
 
 export const fileUrl = (id: number, download = false) => `/api/files/${id}${download ? "?download=true" : ""}`;
+export const transcriptUrl = (id: number, format: "txt" | "plain" | "srt" | "md" = "txt") =>
+  `/api/recordings/${id}/transcript?format=${format}&download=true`;
 
 export type Locator = { page?: number; slide?: number; t?: number; sheet?: string; part?: number; chapter?: number };
 
@@ -446,6 +570,7 @@ export type Transcript = {
   status: "ok" | "empty" | "no_video" | "no_access" | "failed";
   source: "whisper" | "kontur" | "site_subtitles" | null;
   model: string | null;
+  language?: string | null;
   error: string | null;
   markers: { t: number; word: string; text: string }[];
   llm: { t: number; title: string; task_id: number; confidence: number; quote: string }[] | null; // задания по мнению нейронки
