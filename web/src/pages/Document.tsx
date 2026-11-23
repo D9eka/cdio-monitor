@@ -45,6 +45,11 @@ export default function DocumentPage() {
           </>
         )}
         {data.recording_id && <Link to={`/recordings/${data.recording_id}`}>запись пары</Link>}
+        <Link
+          to={`/chat?document=${data.id}&title=${encodeURIComponent(data.title ?? "Документ")}${data.course ? `&course=${data.course.id}` : ""}`}
+        >
+          ✦ обсудить с агентом
+        </Link>
       </div>
       {data.chunks.length === 0 && (
         <p className="muted">

@@ -77,25 +77,33 @@ export default function RecordingPage() {
     <>
       <div className="section-head">
         <h2>{data.title}</h2>
-        {steward && (
-          <div className="inline-form">
-            <button className="link small" onClick={() => setEditing(!editing)}>
-              {editing ? "свернуть" : "править"}
-            </button>
-            {data.upload && (
-              <button
-                className="link small error"
-                onClick={async () => {
-                  if (!confirm(`Удалить загруженное видео «${data.title}»?`)) return;
-                  await api.deleteRecording(data.id);
-                  navigate(data.course ? `/courses/${data.course.id}` : "/sources");
-                }}
-              >
-                удалить
+        <div className="inline-form">
+          <Link
+            to={`/chat?recording=${data.id}&title=${encodeURIComponent(data.title ?? "")}&skill=discuss-lecture${data.course ? `&course=${data.course.id}` : ""}`}
+            className="button-link"
+          >
+            ✦ Обсудить с агентом
+          </Link>
+          {steward && (
+            <>
+              <button className="link small" onClick={() => setEditing(!editing)}>
+                {editing ? "свернуть" : "править"}
               </button>
-            )}
-          </div>
-        )}
+              {data.upload && (
+                <button
+                  className="link small error"
+                  onClick={async () => {
+                    if (!confirm(`Удалить загруженное видео «${data.title}»?`)) return;
+                    await api.deleteRecording(data.id);
+                    navigate(data.course ? `/courses/${data.course.id}` : "/sources");
+                  }}
+                >
+                  удалить
+                </button>
+              )}
+            </>
+          )}
+        </div>
       </div>
       <div className="muted rec-head">
         <CourseTag course={data.course} />

@@ -144,6 +144,12 @@ export function TaskPage() {
         {t.status === "maybe" && <button onClick={() => save({ status: "open" })}>Да, это задание</button>}
         {t.status !== "dismissed" && <button onClick={() => save({ status: "dismissed" })}>Не задание</button>}
         {(t.status === "done" || t.status === "dismissed") && <button onClick={() => save({ status: "open" })}>Вернуть</button>}
+        <Link
+          to={`/chat?task=${t.id}&title=${encodeURIComponent(t.title)}&skill=homework-coach${t.course ? `&course=${t.course.id}` : ""}`}
+          className="button-link"
+        >
+          ✦ Помощь агента с ДЗ
+        </Link>
       </div>
 
       <DeadlineEdit task={t} onSave={save} />

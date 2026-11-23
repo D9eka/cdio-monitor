@@ -47,6 +47,16 @@ export default function SearchPage() {
         </select>
       </div>
       <SearchBox initial={q} big />
+      {q.trim() && (
+        <div style={{ margin: "8px 0 12px" }}>
+          <Link
+            to={`/chat?q=${encodeURIComponent(q)}${course ? `&course=${course}` : ""}`}
+            className="button-link"
+          >
+            ✦ Спросить агента про «{q.slice(0, 48)}»
+          </Link>
+        </div>
+      )}
       {!q.trim() ? (
         <p className="muted">Ищет по тексту документов (и по картинкам через OCR), слайдам записей пар, заданиям и сообщениям.</p>
       ) : results === null ? (

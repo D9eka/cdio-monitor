@@ -1,6 +1,7 @@
 import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import CoursePage from "./pages/Course";
 import CoursesPage from "./pages/Courses";
+import ChatPage from "./pages/Chat";
 import DocumentPage from "./pages/Document";
 import FolderPage from "./pages/Folder";
 import PostPage from "./pages/Post";
@@ -21,6 +22,7 @@ const NAV = [
   { to: "/tasks", label: "Задачи" },
   { to: "/courses", label: "Курсы" },
   { to: "/schedule", label: "Расписание" },
+  { to: "/chat", label: "Агент" },
 ];
 
 export default function App() {
@@ -45,8 +47,9 @@ function Shell() {
 function Site() {
   const { me } = useMe();
   const steward = useSteward();
+  const isChat = useLocation().pathname.startsWith("/chat");
   return (
-    <div className="app">
+    <div className={`app ${isChat ? "app-chat" : ""}`}>
       <header className="top">
         <Link to="/" className="brand">
           Монитор
@@ -76,6 +79,7 @@ function Site() {
           <Route path="/courses/:id" element={<CoursePage />} />
           <Route path="/recordings/:id" element={<RecordingPage />} />
           <Route path="/schedule" element={<SchedulePage />} />
+          <Route path="/chat" element={<ChatPage />} />
           <Route path="/documents/:id" element={<DocumentPage />} />
           <Route path="/posts/:id" element={<PostPage />} />
           <Route path="/folders/:id" element={<FolderPage />} />
@@ -86,11 +90,13 @@ function Site() {
           <Route path="*" element={<p className="muted">Такой страницы нет.</p>} />
         </Routes>
       </main>
-      <footer className="foot">
-        <Link to="/sources">{steward ? "Источники и доступы" : "Источники"}</Link>
-        {" · "}
-        <Link to="/group">Группа</Link>
-      </footer>
+      {!isChat && (
+        <footer className="foot">
+          <Link to="/sources">{steward ? "Источники и доступы" : "Источники"}</Link>
+          {" · "}
+          <Link to="/group">Группа</Link>
+        </footer>
+      )}
       {steward && <AccessDialog />}
     </div>
   );

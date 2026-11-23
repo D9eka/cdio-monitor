@@ -39,11 +39,16 @@ export default function CoursePage() {
 
   return (
     <>
-      <h2>
-        {data.name}
-        {data.short && data.short !== data.name && <span className="muted"> ({data.short})</span>}{" "}
-        {data.status !== "active" && <span className="badge">{STATUS_LABEL[data.status]}</span>}
-      </h2>
+      <div className="section-head" style={{ marginTop: "1.2em" }}>
+        <h2 style={{ margin: 0 }}>
+          {data.name}
+          {data.short && data.short !== data.name && <span className="muted"> ({data.short})</span>}{" "}
+          {data.status !== "active" && <span className="badge">{STATUS_LABEL[data.status]}</span>}
+        </h2>
+        <Link to={`/chat?course=${data.id}`} className="button-link">
+          ✦ Спросить агента
+        </Link>
+      </div>
       {data.teacher && <p className="muted">{data.teacher}</p>}
       <StatusSwitch course={data} onChange={reload} />
       <div className="tabs">

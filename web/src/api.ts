@@ -527,6 +527,310 @@ export const api = {
   undo: (id: number) => post(`/api/schedule/${id}/undo`),
   add: (body: { title: string; starts_at: string; ends_at: string; location?: string; course_id?: number }) =>
     post<{ id: number }>("/api/schedule", body),
+
+  // --- Чат с ИИ-агентом, Wiki, Workspace, Навыки, MCP ---
+  chatThreads: () => request<ChatThread[]>("/api/chat/threads"),
+  createChatThread: (body: {
+    title?: string;
+    course_id?: number | null;
+    provider_id?: string | null;
+    model?: string | null;
+    skill_name?: string | null;
+    pinned_context?: PinnedContext[];
+  }) => post<ChatThread>("/api/chat/threads", body),
+  chatThread: (id: number) => request<ChatThreadDetail>(`/api/chat/threads/${id}`),
+  patchChatThread: (
+    id: number,
+    body: {
+      title?: string;
+      course_id?: number | null;
+      clear_course?: boolean;
+      provider_id?: string | null;
+      model?: string | null;
+      skill_name?: string | null;
+      clear_skill?: boolean;
+      pinned_context?: PinnedContext[];
+    },
+  ) => patch<ChatThread>(`/api/chat/threads/${id}`, body),
+  deleteChatThread: (id: number) => request<{ ok: boolean }>(`/api/chat/threads/${id}`, { method: "DELETE" }),
+  uploadChatFile: async (threadId: number, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<{ file: AgentFile; pinned_context: PinnedContext[] }>(`/api/chat/threads/${threadId}/upload`, {
+      method: "POST",
+      body: form,
+    });
+  },
+  agentProviders: (probe = true) => request<AgentProvider[]>(`/api/agent/providers?probe=${probe}`),
+  saveAgentProviders: (providers: CustomProviderInput[]) =>
+    request<AgentProvider[]>("/api/agent/providers", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ providers }),
+    }),
+  agentDigest: () => request<DigestOverview>("/api/agent/digest"),
+  startAgentDigest: (body: { course_key?: string | null; provider_id?: string | null; model?: string | null; force?: boolean }) =>
+    post<DigestJob>("/api/agent/digest", body),
+  agentEmbeddings: () => request<EmbeddingOverview>("/api/agent/embeddings"),
+  startAgentEmbeddings: (body: { model?: string | null; force?: boolean }) => post<EmbedJob>("/api/agent/embeddings", body),
+  agentFiles: (scope?: string) => request<Record<string, AgentFile[]>>(`/api/agent/files${scope ? `?scope=${scope}` : ""}`),
+  readAgentFile: (scope: string, path: string) =>
+    request<{ scope: string; path: string; ext: string; content: string }>(`/api/agent/files/${scope}/${encodePath(path)}`),
+  writeAgentFile: (scope: string, path: string, content: string) =>
+    request<AgentFile>(`/api/agent/files/${scope}/${encodePath(path)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content }),
+    }),
+  deleteAgentFile: (scope: string, path: string) =>
+    request<{ ok: boolean }>(`/api/agent/files/${scope}/${encodePath(path)}`, { method: "DELETE" }),
+  agentSkills: (includeBody = false) => request<AgentSkill[]>(`/api/agent/skills?include_body=${includeBody}`),
+  saveAgentSkill: (
+    name: string,
+    body: { title: string; description: string; instructions: string; icon?: string; color?: string; prompts?: string[] },
+  ) =>
+    request<AgentSkill>(`/api/agent/skills/${encodeURIComponent(name)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  deleteAgentSkill: (name: string) => request<{ ok: boolean }>(`/api/agent/skills/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  agentMcp: () => request<{ servers: Record<string, McpServerCfg> }>("/api/agent/mcp"),
+  saveAgentMcp: (servers: Record<string, McpServerCfg>) =>
+    request<{ servers: Record<string, McpServerCfg> }>("/api/agent/mcp", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ servers }),
+    }),
+  testAgentMcp: (name: string) =>
+    post<{ ok: boolean; server: string; error?: string; tools: { name: string; description: string }[] }>(
+      `/api/agent/mcp/${encodeURIComponent(name)}/test`,
+    ),
+  agentContextPicker: (courseId?: number | null) =>
+    request<ContextPickerData>(`/api/agent/context-picker${courseId ? `?course_id=${courseId}` : ""}`),
+};
+
+function encodePath(path: string): string {
+  return path.split("/").map(encodeURIComponent).join("/");
+}
+
+export const agentFileDownloadUrl = (scope: string, path: string) =>
+  `/api/agent/files/${scope}/${encodePath(path)}?download=true`;
+
+export async function streamChatMessage(
+  threadId: number,
+  body: {
+    content: string;
+    provider_id?: string | null;
+    model?: string | null;
+    skill_name?: string | null;
+    course_id?: number | null;
+    set_course?: boolean;
+  },
+  handlers: {
+    onDelta?: (text: string) => void;
+    onThinking?: (text: string) => void;
+    onToolStart?: (ev: { name: string; label: string }) => void;
+    onToolEnd?: (ev: ChatToolCall) => void;
+    onArtifact?: (ev: ChatArtifactRef) => void;
+    onDone?: (ev: { message: ChatMessage; thread_title: string }) => void;
+    onError?: (detail: string) => void;
+  },
+  signal?: AbortSignal,
+): Promise<void> {
+  const resp = await fetch(`/api/chat/threads/${threadId}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!resp.ok || !resp.body) {
+    const text = await resp.text().catch(() => "");
+    let detail = `Ошибка ${resp.status}`;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed.detail) detail = parsed.detail;
+    } catch {
+      if (text) detail = text;
+    }
+    handlers.onError?.(detail);
+    return;
+  }
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let eventName = "message";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let idx: number;
+    while ((idx = buf.indexOf("\n\n")) !== -1) {
+      const chunk = buf.slice(0, idx);
+      buf = buf.slice(idx + 2);
+      eventName = "message";
+      const dataLines: string[] = [];
+      for (const line of chunk.split(/\r?\n/)) {
+        if (line.startsWith("event:")) eventName = line.slice(6).trim();
+        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+      }
+      if (!dataLines.length) continue;
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(dataLines.join("\n"));
+      } catch {
+        continue;
+      }
+      if (eventName === "delta") handlers.onDelta?.(String(data.text ?? ""));
+      else if (eventName === "thinking_delta") handlers.onThinking?.(String(data.text ?? ""));
+      else if (eventName === "tool_start") handlers.onToolStart?.(data as { name: string; label: string });
+      else if (eventName === "tool_end") handlers.onToolEnd?.(data as ChatToolCall);
+      else if (eventName === "artifact_updated") handlers.onArtifact?.(data as ChatArtifactRef);
+      else if (eventName === "done") handlers.onDone?.(data as { message: ChatMessage; thread_title: string });
+      else if (eventName === "error") handlers.onError?.(String(data.detail ?? "Ошибка агента"));
+    }
+  }
+}
+
+export type PinnedContext = { kind: "recording" | "document" | "task" | "workspace"; id: number | string; title: string };
+export type ChatCitation = { key: string; kind: string; id: number; title: string; href: string; course: string | null; where: string | null; snippet: string | null };
+export type ChatToolCall = { name: string; label: string; ok: boolean; took_ms: number };
+export type ChatArtifactRef = { scope: string; path: string; action: string };
+
+export type ChatMessage = {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  thinking: string | null;
+  citations: ChatCitation[];
+  tool_calls: ChatToolCall[];
+  artifacts: ChatArtifactRef[];
+  model: string | null;
+  usage: { prompt_tokens: number; cached_tokens: number; completion_tokens: number };
+  created_at: string;
+};
+
+export type ChatThread = {
+  id: number;
+  title: string;
+  course_id: number | null;
+  course: CourseRef | null;
+  provider_id: string | null;
+  model: string | null;
+  skill_name: string | null;
+  pinned_context: PinnedContext[];
+  message_count: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ChatThreadDetail = ChatThread & { messages: ChatMessage[] };
+
+export type AgentProvider = {
+  id: string;
+  name: string;
+  kind: string;
+  base_url: string;
+  has_key: boolean;
+  default_model: string;
+  supports_tools: boolean;
+  thinking: boolean | null;
+  enabled: boolean;
+  builtin: boolean;
+  models: string[];
+  embedding_models?: string[];
+  model_tools?: Record<string, boolean>;
+  online: boolean | null;
+  error: string | null;
+};
+
+export type EmbedJob = {
+  running: boolean;
+  phase: string;
+  done: number;
+  total: number;
+  model: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+};
+
+export type EmbeddingOverview = {
+  total_chunks: number;
+  indexed_chunks: number;
+  indexed_model: string | null;
+  configured_model: string;
+  dim: number;
+  size_mb: number;
+  server: { online: boolean; base_url: string; model: string; models: string[]; error: string | null };
+  job: EmbedJob;
+};
+
+export type CustomProviderInput = {
+  id: string;
+  name: string;
+  base_url: string;
+  api_key?: string;
+  default_model?: string;
+  supports_tools?: boolean;
+  enabled?: boolean;
+};
+
+export type DigestJob = {
+  running: boolean;
+  phase: string;
+  current: string;
+  done: number;
+  total: number;
+  provider_id: string | null;
+  model: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+  summary: Record<string, unknown>;
+};
+
+export type DigestOverview = {
+  updated_at: string | null;
+  lectures_total: number;
+  lectures_done: number;
+  courses_total: number;
+  courses_done: number;
+  conflicts_ready: boolean;
+  courses: { id: number; key: string; name: string; short: string; status: string; lectures_total: number; lectures_done: number; overview_ready: boolean }[];
+  job: DigestJob;
+};
+
+export type AgentFile = { scope: string; path: string; size: number; updated_at: string; ext: string };
+
+export type AgentSkill = {
+  name: string;
+  title: string;
+  description: string;
+  icon: string;
+  color: string;
+  prompts: string[];
+  builtin: boolean;
+  instructions?: string;
+  raw?: string;
+};
+
+export type McpServerCfg = {
+  transport: "stdio" | "streamable-http" | "sse";
+  enabled: boolean;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
+};
+
+export type ContextPickerData = {
+  courses: { id: number; name: string; short: string; status: string }[];
+  recordings: { id: number; title: string; course_id: number | null }[];
+  documents: { id: number; title: string; course_id: number | null }[];
+  tasks: { id: number; title: string; course_id: number | null }[];
+  workspace_files: AgentFile[];
 };
 
 export const fileUrl = (id: number, download = false) => `/api/files/${id}${download ? "?download=true" : ""}`;
