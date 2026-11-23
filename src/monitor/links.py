@@ -2,7 +2,15 @@
 
 import re
 from collections.abc import Iterable
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+# Трекинг-параметры, из-за которых одна и та же страница плодила 3-5 дублей
+TRACKING_PARAMS = {
+    "ysclid", "fbclid", "gclid", "yclid", "mc_cid", "mc_eid", "_openstat", "from", "ref",
+    "etext", "doing_wp_cron",
+}
+TRACKING_PREFIXES = ("utm_",)
+GOOGLE_SHARE_USP = {"sharing", "drive_link", "sf_link", "header"}
 
 # URL со схемой или «голый» домен из известных (disk.yandex.ru/d/... без https://)
 _URL_RE = re.compile(
@@ -47,20 +55,48 @@ def _normalize(url: str) -> str:
     return url
 
 
+def canonical_url(url: str) -> str:
+    """Канонический адрес страницы: без #фрагментов (#:~:text=...) и без UTM/ysclid трекеров."""
+    parts = urlsplit(_normalize(url.strip()))
+    scheme = (parts.scheme or "https").lower()
+    netloc = parts.netloc.lower()
+    if parts.query:
+        kept = []
+        for k, v in parse_qsl(parts.query, keep_blank_values=True):
+            kl = k.lower()
+            if kl in TRACKING_PARAMS or kl.startswith(TRACKING_PREFIXES):
+                continue
+            if kl == "usp" and v.lower() in GOOGLE_SHARE_USP:
+                continue
+            kept.append((k, v))
+        query = urlencode(kept, doseq=True)
+    else:
+        query = ""
+    return urlunsplit((scheme, netloc, parts.path, query, ""))
+
+
+def has_valid_host(url: str) -> bool:
+    """Отсекает оборванные псевдо-ссылки без домена вроде https://www или http://techinvestlab."""
+    host = (urlsplit(_normalize(url)).hostname or "").lower()
+    return "." in host and not host.startswith(".") and not host.endswith(".")
+
+
 def extract_urls(text: str | None, extra: Iterable[str] = ()) -> list[str]:
     """Все URL из текста и дополнительного списка: без дублей, в порядке появления."""
-    found: list[str] = []
+    found: list[tuple[str, bool]] = []
     for m in _URL_RE.finditer(text or ""):
-        found.append(_trim(m.group(0)))
+        found.append((_trim(m.group(0)), True))
     for value in extra:
-        found.extend(_trim(v) for v in value.split())  # одно значение может нести несколько адресов
+        found.extend((_trim(v), False) for v in value.split())  # одно значение может нести несколько адресов
 
     seen: set[str] = set()
     result: list[str] = []
-    for raw in found:
+    for raw, check_host in found:
         if not raw:
             continue
         url = _normalize(raw.strip())
+        if check_host and not has_valid_host(url):
+            continue
         if url not in seen:
             seen.add(url)
             result.append(url)
@@ -89,7 +125,12 @@ def classify(url: str) -> str:
         return "tolk"
     if _host_matches(host, VIDEO_HOSTS):
         return "video"
-    if _host_matches(host, ("vk.com", "vk.ru")) and ("/video" in path or "/clip" in path):
+    query_l = parts.query.lower()
+    if _host_matches(host, ("vk.com", "vk.ru")) and (
+        "/video" in path or "/clip" in path or "z=video" in query_l or "z=clip" in query_l
+    ):
+        return "video"
+    if _host_matches(host, ("yandex.ru", "ya.ru")) and path.startswith("/video"):
         return "video"
     if path.endswith(VIDEO_EXTENSIONS):
         return "video"

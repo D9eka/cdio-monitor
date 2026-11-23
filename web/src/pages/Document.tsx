@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { api, fileUrl, type DocumentText } from "../api";
 import { CourseTag, Highlighted, Loading, locatorAnchor, locatorLabel, useLoad } from "../components";
@@ -74,10 +74,24 @@ export default function DocumentPage() {
   );
 }
 
-// Копия страницы по ссылке из поста: статья как на сайте-источнике, но у нас; у формы — снимок вопросов
+// Копия страницы по ссылке из поста: упрощённый режим чтения (Reader Mode), без меню и рекламы
 function WebCopy({ data }: { data: DocumentText }) {
   const web = data.web!;
-  // Ссылки статьи ведут на чужие сайты: открываем их в новой вкладке, наш сайт остаётся открытым
+  const [plainMode, setPlainMode] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const root = bodyRef.current;
+    if (!root) return;
+    // Прячем битые внешние картинки (403/hotlink/таймаут), чтобы не торчали сломанные иконки
+    root.querySelectorAll("img").forEach((img) => {
+      img.loading = "lazy";
+      img.onerror = () => {
+        img.style.display = "none";
+      };
+    });
+  }, [data.html, plainMode]);
+
   const onClick = (e: React.MouseEvent) => {
     const a = (e.target as HTMLElement).closest("a");
     const href = a?.getAttribute("href");
@@ -86,26 +100,51 @@ function WebCopy({ data }: { data: DocumentText }) {
       window.open(href, "_blank", "noopener");
     }
   };
+
   return (
-    <article className="post">
-      <h2>{web.title || data.title}</h2>
-      <div className="post-actions">
-        <CourseTag course={data.course} />
-        <span className="muted small">
-          {web.site}
-          {web.published && ` · ${web.published}`}
-          {data.captured_at && ` · копия от ${dateTime(data.captured_at)}`}
-        </span>
-        <OriginalLink url={web.url} big />
-        <OriginButton kind="artifact" id={data.id} />
-      </div>
+    <article className="web-reader">
+      <header className="web-reader-head">
+        <div className="web-reader-meta">
+          <CourseTag course={data.course} />
+          <span className="badge">{web.kind === "form" ? "Снимок формы" : "Упрощённая страница"}</span>
+          {web.site && <span className="muted small">{web.site}</span>}
+          {web.published && <span className="muted small">· {web.published}</span>}
+          {data.captured_at && <span className="muted small">· копия от {dateTime(data.captured_at)}</span>}
+        </div>
+        <h2>{web.title || data.title}</h2>
+        {web.description && <p className="web-reader-desc">{web.description}</p>}
+        <div className="post-actions">
+          <OriginalLink url={web.url} big />
+          <Link
+            to={`/chat?document=${data.id}&title=${encodeURIComponent(web.title || data.title || "Страница")}${data.course ? `&course=${data.course.id}` : ""}`}
+            className="button-link"
+          >
+            ✦ Обсудить с агентом
+          </Link>
+          {data.chunks.length > 0 && (
+            <button type="button" className="small" onClick={() => setPlainMode((v) => !v)}>
+              {plainMode ? "С разметкой" : "Только текст"}
+            </button>
+          )}
+          <OriginButton kind="artifact" id={data.id} />
+        </div>
+      </header>
+
       {web.kind === "form" && (
         <div className="banner-warn">
-          Снимок формы{data.captured_at && ` от ${dateTime(data.captured_at)}`}: вопросы на момент копии. Заполнять — в
-          оригинале.
+          Снимок вопросов формы{data.captured_at && ` от ${dateTime(data.captured_at)}`}. Отправлять ответы нужно в оригинале.
         </div>
       )}
-      <div className="post-body" onClick={onClick} dangerouslySetInnerHTML={{ __html: data.html! }} />
+
+      {plainMode ? (
+        <div className="web-reader-plain">
+          {data.chunks.map((c) => (
+            <p key={c.position}>{c.text}</p>
+          ))}
+        </div>
+      ) : (
+        <div ref={bodyRef} className="web-reader-body" onClick={onClick} dangerouslySetInnerHTML={{ __html: data.html! }} />
+      )}
     </article>
   );
 }

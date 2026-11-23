@@ -1025,6 +1025,28 @@ def agent_providers() -> None:
         typer.echo(f"{s.id:<12} {s.name:<24} {status:<20} models={', '.join(s.models) or '—'}")
 
 
+@app.command("cleanup-web")
+def cleanup_web(
+    reparse: bool = typer.Option(True, "--reparse/--cleanup-only", help="Перепарсить веб-ссылки новым чистым парсером"),
+) -> None:
+    """Очистить мусорные веб-копии (капчи, экраны входа, JSON, дубли) и перепарсить сайты в упрощённый вид."""
+    from monitor.db import make_session_factory, upgrade_db
+    from monitor.resolvers.web import cleanup_and_reparse_web
+
+    settings = get_settings()
+    upgrade_db(settings.database_url)
+    res = asyncio.run(cleanup_and_reparse_web(make_session_factory(), settings, reparse=reparse))
+    typer.echo(
+        f"Удалено мусора: {res['removed_garbage']}, дублей: {res['removed_dupes']}, "
+        f"перенесено в video: {res['reclassified_video']}, пропущено битых: {res['skipped_bad']}, "
+        f"сброшено ссылок: {res['reset_links']}"
+    )
+    if res["resolved"]:
+        typer.echo(f"Перепарсинг ссылок: {res['resolved']}")
+    if res["normalized"]:
+        typer.echo(f"Нормализация текста: {res['normalized']}")
+
+
 @app.command()
 def version() -> None:
     """Показать версию."""

@@ -171,6 +171,92 @@ def test_site_not_answering_is_retried_and_bad_address_skipped(session, settings
     asyncio.run(go())
 
 
+def test_web_parser_rejects_captcha_login_and_cleans_reader_html(factory, settings):
+    from monitor.links import canonical_url, classify, extract_urls
+    from monitor.resolvers.base import NoAccess
+
+    # Канонизация убирает UTM, ysclid, etext, doing_wp_cron и #:~:text=...
+    assert canonical_url("https://sewiki.ru/OPM#:~:text=abc") == "https://sewiki.ru/OPM"
+    assert canonical_url("https://yace.yandex.ru/?ysclid=123&utm_source=vk") == "https://yace.yandex.ru/"
+    assert canonical_url("https://baguzin.ru/wp/donella/?doing_wp_cron=123&etext=456") == "https://baguzin.ru/wp/donella/"
+    assert web._dedup_url_key("https://forms.yandex.ru/u/abc/") == web._dedup_url_key("http://www.forms.yandex.ru/u/abc")
+
+    # Битые хосты без домена отбрасываются, а VK ?z=video и Яндекс.Видео классифицируются как video
+    assert extract_urls("сломано https://www и http://techinvestlab но https://sewiki.ru/OPM ок") == ["https://sewiki.ru/OPM"]
+    assert classify("https://vk.com/sber_university?z=video-184379939_456239653") == "video"
+    assert classify("https://yandex.ru/video/preview/13893923998867635444") == "video"
+
+    # Детектор капч, WAF и экранов входа
+    assert web.detect_garbage_page("Яндекс", "Подтвердите, что запросы отправляли вы, а не робот") is not None
+    assert web.detect_garbage_page("www.incose.org", "Выполнение проверки безопасности. Этот веб-сайт использует сервис безопасности для защиты от вредоносных ботов.") is not None
+    assert web.detect_garbage_page("Access Denied", "You don't have permission to access http://www.mitre.org/ on this server.") is not None
+    assert web.detect_garbage_page("Ошибка", "Информация о контенте Ошибка Файл недоступен", "https://vk.ru/doc1_2") is not None
+    assert web.detect_garbage_page("Вход", "Выполнить вход, используя учетную запись организации", "https://keys.urfu.ru/auth") is not None
+    assert web.detect_garbage_page("Вход ВКонтакте", "Наведите камеру устройства на QR-код") is not None
+
+    # Упрощённый HTML вырезает пустые ссылки, BOM, JSON-дампы, cookie-баннеры и фоны
+    dirty = (
+        '<p>\ufeffJump to navigation</p>'
+        '<a href=""><h1>Заголовок статьи</h1></a>'
+        '<img src="https://ex.ru/main_bg.webp" alt="Фон">'
+        '<p>На этом сайте используются Cookies. Условия читайте здесь.</p>'
+        '<p>{"pages":{"search":{"query":"videoid:123","originalQuery":"","serpid":"999","a":1,"b":2,"c":3,"d":4,"e":5}}}</p>'
+        '<p>Полезный текст о системной инженерии и моделях.</p>'
+    )
+    clean = web.simplify_article_html(dirty, "https://ex.ru/page")
+    assert "Заголовок статьи" in clean and "Полезный текст" in clean
+    assert "Jump to navigation" not in clean
+    assert "Cookies" not in clean
+    assert '"pages"' not in clean
+    assert "main_bg.webp" not in clean
+    assert 'href=""' not in clean
+
+    # Яндекс.Форма получает реальное название вместо «Яндекс Формы»
+    title, html, plain = web.build_form_snapshot(
+        "Яндекс Формы",
+        "Яндекс Формы\nВойти\nФорма два Онтология\n*\nУкажите пять ключевых концептов\nОтправить",
+    )
+    assert title == "Форма два Онтология"
+    assert "Войти" not in html and "Отправить" not in plain
+
+    # Google Таблица экспортируется в чистый XLSX
+    sheet_url = "https://docs.google.com/spreadsheets/d/1CLS3zlltvaacyhLJnyN70nXvwxYqy7ilsYdAsG0PDUA/edit?usp=sharing"
+    xlsx_url = web.google_sheet_export_url(sheet_url)
+    assert xlsx_url == "https://docs.google.com/spreadsheets/d/1CLS3zlltvaacyhLJnyN70nXvwxYqy7ilsYdAsG0PDUA/export?format=xlsx"
+    post(factory, sheet_url)
+    xlsx_resp = httpx.Response(
+        200,
+        content=b"PK\x03\x04fake-xlsx",
+        headers={
+            "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "content-disposition": 'attachment; filename="Grades.xlsx"',
+        },
+    )
+    report = run(factory, settings, "other", {xlsx_url: xlsx_resp})
+    assert report.links == {"resolved": 1}
+    art = arts(factory)[f"web:{canonical_url(sheet_url)}"]
+    assert art.title == "Grades.xlsx" and art.meta_json["web"]["kind"] == "file"
+
+    # Крупный PDF (> 5 МБ) больше не отбрасывается 5-мегабайтным лимитом HTML
+    pdf_url = "https://example.org/big_book.pdf"
+    post(factory, pdf_url)
+    big_pdf = httpx.Response(200, content=b"%PDF-1.4\n" + b"0" * (6 * 1024 * 1024), headers={"content-type": "application/pdf"})
+    report2 = run(factory, settings, "other", {pdf_url: big_pdf})
+    assert report2.links == {"resolved": 1}
+
+    # Страница с капчей честно получает no_access и не сохраняется
+    cap_url = "https://scale.yandex.cloud/event"
+    post(factory, cap_url)
+    cap_html = httpx.Response(
+        200,
+        text="<html><head><title>Яндекс</title></head><body><p>Подтвердите, что запросы отправляли вы, а не робот. " * 10 + "</p></body></html>",
+        headers={"content-type": "text/html; charset=utf-8"},
+    )
+    report3 = run(factory, settings, "other", {cap_url: cap_html})
+    assert report3.links == {"no_access": 1}
+    assert f"web:{cap_url}" not in arts(factory)
+
+
 # --- видео ---
 
 INFO = {
