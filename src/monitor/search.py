@@ -49,19 +49,32 @@ def fts_query(q: str) -> str | None:
     return " ".join(terms) or None
 
 
-def search(session: Session, q: str, course_id: int | None = None, limit: int = 30) -> list[Hit]:
+def search(
+    session: Session,
+    q: str,
+    course_id: int | None = None,
+    limit: int = 30,
+    *,
+    settings=None,
+) -> list[Hit]:
     query = fts_query(q)
-    if query is None or session.bind.dialect.name != "sqlite":
+    if session.bind.dialect.name != "sqlite":
         return []
-    rows = session.execute(
-        text(
-            f"SELECT c.id, c.artifact_id, c.item_id, c.locator, "
-            f"snippet({FTS_TABLE}, 0, :a, :b, '…', 14) AS snip, bm25({FTS_TABLE}) AS rank "
-            f"FROM {FTS_TABLE} JOIN chunks c ON c.id = {FTS_TABLE}.rowid "
-            f"WHERE {FTS_TABLE} MATCH :q ORDER BY rank LIMIT 400"
-        ),
-        {"q": query, "a": MARK_START, "b": MARK_END},
-    ).all()
+    rows = (
+        list(
+            session.execute(
+                text(
+                    f"SELECT c.id, c.artifact_id, c.item_id, c.locator, "
+                    f"snippet({FTS_TABLE}, 0, :a, :b, '…', 14) AS snip, bm25({FTS_TABLE}) AS rank "
+                    f"FROM {FTS_TABLE} JOIN chunks c ON c.id = {FTS_TABLE}.rowid "
+                    f"WHERE {FTS_TABLE} MATCH :q ORDER BY rank LIMIT 400"
+                ),
+                {"q": query, "a": MARK_START, "b": MARK_END},
+            ).all()
+        )
+        if query is not None
+        else []
+    )
 
     courses = {c.id: c for c in session.scalars(select(Course))}
     groups: dict[tuple, Hit] = {}
@@ -92,6 +105,35 @@ def search(session: Session, q: str, course_id: int | None = None, limit: int = 
             elif _aware_ts(item) > hit.extra.get("ts", 0):
                 # Несколько версий задания: показываем последнюю
                 groups[key] = _item_hit(session, item, courses, snip, rank)
+
+    # Семантическое дополнение из локального векторного индекса (если индекс построен и сервер онлайн)
+    if settings is not None and q.strip():
+        from monitor.agent.embeddings import vector_search_chunks
+        from monitor.models import Chunk
+
+        vec_hits = vector_search_chunks(settings, q, top_k=50, min_score=0.35)
+        if vec_hits:
+            c_map = {c.id: c for c in session.scalars(select(Chunk).where(Chunk.id.in_([cid for cid, _ in vec_hits])))}
+            for idx, (cid, vscore) in enumerate(vec_hits):
+                ch = c_map.get(cid)
+                if ch is None:
+                    continue
+                snip_plain = (ch.text or "").strip()[:220]
+                pseudo_rank = 1.0 - vscore + idx * 0.02  # ниже точных FTS-совпадений, но выше шума
+                if ch.artifact_id is not None:
+                    art = session.get(Artifact, ch.artifact_id)
+                    if art is None or art.removed_at is not None or (course_id is not None and art.course_id != course_id):
+                        continue
+                    key = ("blob", art.blob_id) if art.blob_id else ("artifact", art.id)
+                    if key not in groups:
+                        groups[key] = _artifact_hit(session, art, courses, snip_plain, ch.locator, pseudo_rank)
+                elif ch.item_id is not None:
+                    item = session.get(Item, ch.item_id)
+                    if item is None or (course_id is not None and item.course_id != course_id):
+                        continue
+                    key = ("revision", item.source_id, item.revision_key) if item.revision_key else ("item", item.id)
+                    if key not in groups:
+                        groups[key] = _item_hit(session, item, courses, snip_plain, pseudo_rank)
 
     hits = list(groups.values())
     # Активные курсы выше архивных при прочих равных; bm25 — чем меньше, тем лучше

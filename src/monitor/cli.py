@@ -961,6 +961,70 @@ def web(port: int = typer.Option(8000, help="Порт"), open_browser: bool = ty
     uvicorn.run(web_app, host=HOST, port=port, log_level="warning")
 
 
+agent_app = typer.Typer(help="ИИ-агент: переваривание базы знаний (Wiki) и локальные/облачные модели", no_args_is_help=True)
+app.add_typer(agent_app, name="agent")
+
+
+@agent_app.command("digest")
+def agent_digest(
+    course: str | None = typer.Option(None, help="Ключ или ID одного курса (пусто — все активные курсы)"),
+    provider: str | None = typer.Option(None, help="Провайдер LLM: cloud, lmstudio, ollama или имя из providers.json"),
+    model: str | None = typer.Option(None, help="Имя модели (например deepseek-v4-pro или skaz-gm)"),
+    force: bool = typer.Option(False, "--force", help="Пересобрать даже уже переваренные лекции и курсы"),
+) -> None:
+    """«Переварить» курсы, расшифровки лекций и материалы в структурированную Wiki (data/agent/knowledge/)."""
+    from monitor.agent.digest import run_digest
+    from monitor.db import make_session_factory, upgrade_db
+
+    settings = get_settings()
+    upgrade_db(settings.database_url)
+    res = asyncio.run(
+        run_digest(
+            make_session_factory(),
+            settings,
+            course_key=course,
+            provider_id=provider,
+            model=model,
+            force=force,
+        )
+    )
+    typer.echo(
+        f"Готово ({res['model']}): лекций переварено {res['processed_lectures']} (пропущено {res['skipped_lectures']}), "
+        f"курсов обновлено {res['processed_courses']}"
+    )
+    for err in res.get("errors") or []:
+        typer.secho(err, fg=typer.colors.YELLOW)
+
+
+@agent_app.command("embed")
+def agent_embed(
+    model: str | None = typer.Option(None, help="Модель эмбеддингов (по умолчанию text-embedding-bge-m3)"),
+    force: bool = typer.Option(False, "--force", help="Переиндексировать все чанки заново"),
+) -> None:
+    """Построить локальный векторный индекс по всем чанкам (LM Studio / Ollama) для гибридного поиска."""
+    from monitor.agent.embeddings import index_chunks
+    from monitor.db import make_session_factory, upgrade_db
+
+    settings = get_settings()
+    upgrade_db(settings.database_url)
+    res = index_chunks(make_session_factory(), settings, model=model, force=force)
+    typer.echo(
+        f"Готово ({res['model']}): проиндексировано {res['indexed_now']} (пропущено {res['skipped']}), "
+        f"всего в индексе {res['total_indexed']}"
+    )
+
+
+@agent_app.command("providers")
+def agent_providers() -> None:
+    """Показать обнаруженные облачные и локальные LLM-провайдеры (DeepSeek, LM Studio, Ollama)."""
+    from monitor.agent.providers import discover_providers
+
+    specs = asyncio.run(discover_providers(get_settings(), probe=True))
+    for s in specs:
+        status = "online" if s.online else f"offline ({s.error or '—'})"
+        typer.echo(f"{s.id:<12} {s.name:<24} {status:<20} models={', '.join(s.models) or '—'}")
+
+
 @app.command()
 def version() -> None:
     """Показать версию."""

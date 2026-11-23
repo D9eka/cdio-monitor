@@ -92,6 +92,16 @@ class Settings(BaseSettings):
     # Автообновление разбирает нейронкой новые посты и расшифровки (если задан ключ)
     auto_llm: bool = True
 
+    # ИИ-агент (чат + база знаний Wiki + локальные LLM + MCP)
+    chat_llm_model: str | None = None
+    chat_llm_thinking: bool | None = None
+    chat_max_steps: int = 10
+    lmstudio_url: str = "http://127.0.0.1:1234/v1"
+    ollama_url: str = "http://127.0.0.1:11434/v1"
+    embedding_base_url: str | None = None
+    embedding_model: str = "text-embedding-bge-m3"
+    embedding_api_key: str = "lm-studio"
+
     @field_validator("tesseract_cmd", "blobs_path", mode="before")
     @classmethod
     def _empty_path_is_none(cls, value):
@@ -105,6 +115,10 @@ class Settings(BaseSettings):
     @property
     def tmp_dir(self) -> Path:
         return self.data_dir / "tmp"
+
+    @property
+    def agent_dir(self) -> Path:
+        return self.data_dir / "agent"
 
 
 @lru_cache

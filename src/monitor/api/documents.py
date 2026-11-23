@@ -56,6 +56,13 @@ def _web_copy(session: Session, settings: Settings, art: Artifact) -> dict:
 
 
 @router.get("/search")
-def search_all(q: str, course_id: int | None = None, limit: int = 30, session: Session = Depends(get_session)) -> dict:
-    hits = search(session, q, course_id, min(limit, 100))
+def search_all(
+    q: str,
+    course_id: int | None = None,
+    limit: int = 30,
+    hybrid: bool = True,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_app_settings),
+) -> dict:
+    hits = search(session, q, course_id, min(limit, 100), settings=settings if hybrid else None)
     return {"q": q, "results": [{k: v for k, v in asdict(h).items() if k != "rank"} for h in hits]}
