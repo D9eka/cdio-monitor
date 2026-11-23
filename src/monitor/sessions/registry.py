@@ -110,8 +110,9 @@ class LkProvider:
             return None
         state = "expired" if any(s.last_status == "auth_expired" for s in sources) else "ok" if has else "missing"
         note = (
-            "Автопродление включено (постоянный профиль SSO): при входе поставьте «Запомнить меня»."
-            if settings.lk_persistent_profile and not LK_SESSION.has_profile(settings)
+            "Пока Монитор запущен, сессия ЛК продлевается сама каждые 40 мин. "
+            "После долгой паузы (например, ночью) Keycloak УрФУ сбрасывает вход."
+            if state != "ok"
             else None
         )
         return AccessInfo(self.kind, self.title, state, self.method, needed=True, note=note)
