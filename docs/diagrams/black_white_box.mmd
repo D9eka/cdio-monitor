@@ -1,0 +1,53 @@
+flowchart LR
+    classDef io fill:#FFFFFF,stroke:#243447,stroke-width:2px,color:#0F1D2E
+    classDef out fill:#FFFFFF,stroke:#243447,stroke-width:2px,color:#0F1D2E
+    classDef sub fill:#DDE6F2,stroke:#243447,stroke-width:2px,color:#0F1D2E
+    classDef ethics fill:#C7D6EA,stroke:#0F1D2E,stroke-width:2.5px,color:#0F1D2E
+
+    subgraph IN["Входы системы"]
+        direction TB
+        I1["Источники и материалы к парам<br/>Telegram · eLearn · ЛК УрФУ<br/>ВК · Я.Диск · внешние ссылки"]:::io
+        I2["Записи пар и видео<br/>BBB · Контур.Толк<br/>Ручная загрузка MP4"]:::io
+        I3["Запросы студента<br/>Вопросы · Черновики ДЗ<br/>Билеты к экзамену"]:::io
+    end
+
+    subgraph BB["ЧЁРНЫЙ ЯЩИК: ЛИЧНЫЙ ИИ-АГЕНТ «МОНИТОР» (внутри — Белый ящик из 5 модулей)"]
+        direction TB
+        subgraph ROW1[" "]
+            direction LR
+            S1["1. Источники и материалы к парам<br/>API · Cookie · OAuth<br/>Reader Mode (очистка статей)"]:::sub
+            S2["2. Локальный GPU-конвейер<br/>NVENC 720p · CUDA faster-whisper<br/>Таймкоды и маркеры заданий"]:::sub
+        end
+        subgraph ROW2[" "]
+            direction LR
+            S3["3. Память агента и RAG<br/>SQLite FTS5 + bge-m3 (29 472 вектора)<br/>Wiki · 104+ определения · 10 конфликтов"]:::sub
+            S4["4. Локальный ИИ-наставник<br/>LM Studio / Ollama · MCP · Навыки<br/>Жёсткий «Режим наставника» (В&amp;В)"]:::ethics
+        end
+        S5["5. Веб-интерфейс (FastAPI + React) · Детектор пробелов · Тренажёр · Граф онтологии"]:::sub
+
+        S1 --> S3
+        S2 --> S3
+        S3 --> S4
+        S3 --> S5
+        S4 --> S5
+    end
+
+    subgraph OUT["Выходы системы"]
+        direction TB
+        O1["Сегодня и Дедлайны<br/>Детектор пробелов<br/>Расписание и задачи"]:::out
+        O2["База знаний и Онтология<br/>Граф конфликтов терминов<br/>Obsidian Vault (162 .md)"]:::out
+        O3["Наставник и Тренажёр<br/>Цитаты [S1..Sn] с таймкодами<br/>В&amp;В черновика · Радар экзамена"]:::out
+    end
+
+    I1 --> S1
+    I2 --> S2
+    I3 --> S4
+    S5 --> O1
+    S5 --> O2
+    S5 --> O3
+
+    style IN fill:#EEF2F7,stroke:#C7D6EA,stroke-width:1.5px,color:#243447
+    style OUT fill:#EEF2F7,stroke:#C7D6EA,stroke-width:1.5px,color:#243447
+    style BB fill:#FFFFFF,stroke:#0F1D2E,stroke-width:2.5px,stroke-dasharray:6 4,color:#0F1D2E
+    style ROW1 fill:transparent,stroke:transparent
+    style ROW2 fill:transparent,stroke:transparent

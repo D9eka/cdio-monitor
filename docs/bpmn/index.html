@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Монитор — BPMN 2.0 схемы процессов (bpmn.io)</title>
+  <link rel="stylesheet" href="assets/diagram-js.css" />
+  <link rel="stylesheet" href="assets/bpmn-js.css" />
+  <link rel="stylesheet" href="assets/bpmn-font/css/bpmn.css" />
+  <style>
+    :root {
+      --bg: #f6f8fb;
+      --card: #ffffff;
+      --line: #dde3ec;
+      --text: #1b2430;
+      --muted: #5a6678;
+      --accent: #1a56db;
+      --accent-soft: #e8f0fe;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      background: var(--card);
+      border-bottom: 1px solid var(--line);
+      padding: 10px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 10;
+    }
+    .top-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    button, a.btn {
+      font: inherit;
+      font-size: 13px;
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      color: var(--text);
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    button:hover, a.btn:hover {
+      background: #f0f4fa;
+      border-color: #c5d0e0;
+    }
+    button.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .tab {
+      font-size: 12.5px;
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--text);
+    }
+    .tab.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .desc-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 6px 16px;
+      background: #f9fbfe;
+      border-bottom: 1px solid var(--line);
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    #canvas {
+      flex: 1 1 auto;
+      width: 100%;
+      background: #ffffff;
+      position: relative;
+      overflow: hidden;
+    }
+    .status-toast {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      background: #1b2430;
+      color: #fff;
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s;
+      z-index: 30;
+    }
+    .status-toast.show { opacity: 0.94; }
+  </style>
+  <script src="assets/bpmn-modeler.production.min.js"></script>
+  <script src="assets/diagrams.js"></script>
+</head>
+<body>
+  <header>
+    <div class="top-row">
+      <div class="brand">
+        <h1>Монитор — Основные процессы (BPMN 2.0)</h1>
+        <span class="pill">bpmn.io / bpmn-js</span>
+      </div>
+      <div class="controls">
+        <button id="btn-view" class="active" title="Режим просмотра и навигации">Просмотр</button>
+        <button id="btn-edit" title="Полноценный редактор bpmn.io Modeler">Редактор (bpmn.io)</button>
+        <button id="btn-fit" title="Вписать схему в экран">По размеру</button>
+        <button id="btn-zin" title="Приблизить">+</button>
+        <button id="btn-zout" title="Отдалить">−</button>
+        <button id="btn-reset" title="Сбросить правки текущей схемы">Сброс</button>
+        <button id="btn-dl-bpmn" title="Скачать файл .bpmn для demo.bpmn.io">Скачать .bpmn</button>
+        <button id="btn-dl-svg" title="Скачать векторный SVG">Скачать .svg</button>
+        <a class="btn" href="https://demo.bpmn.io/" target="_blank" rel="noopener">↗ demo.bpmn.io</a>
+      </div>
+    </div>
+    <nav class="tabs" id="tabs"></nav>
+  </header>
+  <div class="desc-bar">
+    <span id="desc-text"></span>
+    <span id="mode-hint">Колесо мыши: масштаб · Перетаскивание: панорамирование</span>
+  </div>
+  <main id="canvas"></main>
+  <div class="status-toast" id="toast"></div>
+
+  <script>
+    (function () {
+      const diagrams = window.MONITOR_BPMN_DIAGRAMS || [];
+      if (!diagrams.length) {
+        document.getElementById('desc-text').textContent = 'Не найдены данные диаграмм (assets/diagrams.js). Запустите scripts/build_bpmn.py.';
+        return;
+      }
+
+      // Для просмотра используем NavigatedViewer, для редактирования — BpmnJS (Modeler)
+      // Оба UMD-скрипта пишут в window.BpmnJS, поэтому для просмотра берём BpmnJS Modeler без палитры или
+      // переключаем класс контейнера, сохраняя все возможности bpmn.io
+      const xmlById = Object.fromEntries(diagrams.map((d) => [d.id, d.xml]));
+      const editedXml = {};
+      let activeId = diagrams[0].id;
+      let editMode = false;
+      let instance = null;
+
+      const tabsEl = document.getElementById('tabs');
+      const descEl = document.getElementById('desc-text');
+      const hintEl = document.getElementById('mode-hint');
+      const canvasEl = document.getElementById('canvas');
+      const toastEl = document.getElementById('toast');
+      const btnView = document.getElementById('btn-view');
+      const btnEdit = document.getElementById('btn-edit');
+
+      let toastTimer = null;
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
+      }
+
+      function renderTabs() {
+        tabsEl.innerHTML = '';
+        for (const d of diagrams) {
+          const btn = document.createElement('button');
+          btn.className = 'tab' + (d.id === activeId ? ' active' : '');
+          btn.textContent = d.title;
+          btn.onclick = () => switchDiagram(d.id);
+          tabsEl.appendChild(btn);
+        }
+      }
+
+      async function saveCurrentEdits() {
+        if (!instance || !editMode) return;
+        try {
+          const { xml } = await instance.saveXML({ format: true });
+          editedXml[activeId] = xml;
+        } catch (_) {}
+      }
+
+      async function mountDiagram() {
+        const meta = diagrams.find((d) => d.id === activeId);
+        descEl.textContent = meta ? meta.description : '';
+        hintEl.textContent = editMode
+          ? 'Режим редактора bpmn.io: можно перетаскивать элементы, править текст и выгружать .bpmn / .svg'
+          : 'Просмотр: колесо мыши — масштаб, перетаскивание — панорамирование';
+
+        if (instance) {
+          instance.destroy();
+          instance = null;
+        }
+        canvasEl.innerHTML = '';
+
+        // BpmnModeler загружен вторым в window.BpmnJS; в режиме просмотра скрываем палитру и context-pad
+        instance = new window.BpmnJS({ container: canvasEl });
+        if (!editMode) {
+          const style = document.createElement('style');
+          style.textContent = '.djs-palette, .djs-context-pad { display: none !important; }';
+          canvasEl.appendChild(style);
+        }
+
+        const xml = editedXml[activeId] || xmlById[activeId];
+        await instance.importXML(xml);
+        instance.get('canvas').zoom('fit-viewport', 'auto');
+      }
+
+      async function switchDiagram(id) {
+        if (id === activeId && instance) return;
+        await saveCurrentEdits();
+        activeId = id;
+        renderTabs();
+        await mountDiagram();
+      }
+
+      async function setMode(isEdit) {
+        if (editMode === isEdit && instance) return;
+        await saveCurrentEdits();
+        editMode = isEdit;
+        btnView.classList.toggle('active', !editMode);
+        btnEdit.classList.toggle('active', editMode);
+        await mountDiagram();
+      }
+
+      function downloadFile(filename, content, mime) {
+        const blob = new Blob([content], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      btnView.onclick = () => setMode(false);
+      btnEdit.onclick = () => setMode(true);
+      document.getElementById('btn-fit').onclick = () => {
+        if (instance) instance.get('canvas').zoom('fit-viewport', 'auto');
+      };
+      document.getElementById('btn-zin').onclick = () => {
+        if (!instance) return;
+        const c = instance.get('canvas');
+        c.zoom(Math.min(3, c.zoom() * 1.2));
+      };
+      document.getElementById('btn-zout').onclick = () => {
+        if (!instance) return;
+        const c = instance.get('canvas');
+        c.zoom(Math.max(0.2, c.zoom() / 1.2));
+      };
+      document.getElementById('btn-reset').onclick = async () => {
+        delete editedXml[activeId];
+        await mountDiagram();
+        showToast('Схема сброшена к исходной версии');
+      };
+      document.getElementById('btn-dl-bpmn').onclick = async () => {
+        if (!instance) return;
+        const { xml } = await instance.saveXML({ format: true });
+        downloadFile(`${activeId}.bpmn`, xml, 'application/xml;charset=utf-8');
+        showToast(`Скачан ${activeId}.bpmn`);
+      };
+      document.getElementById('btn-dl-svg').onclick = async () => {
+        if (!instance) return;
+        const { svg } = await instance.saveSVG();
+        downloadFile(`${activeId}.svg`, svg, 'image/svg+xml;charset=utf-8');
+        showToast(`Скачан ${activeId}.svg`);
+      };
+
+      renderTabs();
+      mountDiagram();
+    })();
+  </script>
+</body>
+</html>
