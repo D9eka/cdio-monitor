@@ -157,6 +157,14 @@ def task_first_source(task: Task):
     return object_session(task).scalar(select(TaskSource).where(TaskSource.task_id == task.id).order_by(TaskSource.id).limit(1))
 
 
+@router.get("/gaps")
+def gaps(recording_days: int = 28, stale_days: int = 7, session: Session = Depends(get_session)) -> dict:
+    """Детектор пробелов и рисков: задания без деталей/срока, прошедшие пары без записи, устаревшие источники."""
+    from monitor.gaps import detect_gaps
+
+    return detect_gaps(session, recording_days=min(max(recording_days, 1), 180), stale_days=min(max(stale_days, 1), 90))
+
+
 @router.get("/digest")
 def digest(before: date | None = None, days: int = 7, course_id: int | None = None,
            session: Session = Depends(get_session)) -> dict:
@@ -231,6 +239,70 @@ def course_status(course_id: int, body: StatusBody, session: Session = Depends(g
     course.status_manual = body.status
     session.commit()
     return {"status": course.current_status}
+
+
+class MergeCourseBody(BaseModel):
+    target_id: int
+    status: Literal["archive", "ignore"] = "ignore"
+
+
+@router.post("/courses/{course_id}/merge")
+def course_merge(
+    course_id: int,
+    body: MergeCourseBody,
+    session: Session = Depends(get_session),
+    _: Viewer = Depends(require_steward),
+) -> dict:
+    """Переносит задачи, посты, события и артефакты из course_id в target_id и скрывает/архивирует дубль."""
+    from monitor.models import CourseSource
+
+    if course_id == body.target_id:
+        raise HTTPException(400, "Нельзя объединить курс с самим собой")
+    src = session.get(Course, course_id)
+    dst = session.get(Course, body.target_id)
+    if src is None or dst is None:
+        raise HTTPException(404, "Курс не найден")
+
+    moved_tasks = 0
+    for t in session.scalars(select(Task).where(Task.course_id == course_id)):
+        t.course_id = body.target_id
+        moved_tasks += 1
+    moved_items = 0
+    for it in session.scalars(select(Item).where(Item.course_id == course_id)):
+        it.course_id = body.target_id
+        moved_items += 1
+    moved_events = 0
+    for ev in session.scalars(select(Event).where(Event.course_id == course_id)):
+        ev.course_id = body.target_id
+        moved_events += 1
+    moved_artifacts = 0
+    for art in session.scalars(select(Artifact).where(Artifact.course_id == course_id)):
+        art.course_id = body.target_id
+        moved_artifacts += 1
+    existing_src_ids = {
+        cs.source_id for cs in session.scalars(select(CourseSource).where(CourseSource.course_id == body.target_id))
+    }
+    for cs in list(session.scalars(select(CourseSource).where(CourseSource.course_id == course_id))):
+        if cs.source_id in existing_src_ids:
+            session.delete(cs)
+        else:
+            cs.course_id = body.target_id
+            existing_src_ids.add(cs.source_id)
+
+    src.status_manual = body.status
+    session.commit()
+    return {
+        "ok": True,
+        "source_id": course_id,
+        "target_id": body.target_id,
+        "status": src.current_status,
+        "moved": {
+            "tasks": moved_tasks,
+            "items": moved_items,
+            "events": moved_events,
+            "artifacts": moved_artifacts,
+        },
+    }
 
 
 @router.get("/courses/{course_id}/feed")
@@ -525,12 +597,13 @@ def sources_status(request: Request, session: Session = Depends(get_session),
                    settings: Settings = Depends(get_settings)) -> dict:
     items = dict(session.execute(select(Item.source_id, func.count()).group_by(Item.source_id)).all())
     result = []
-    from monitor.api.sources import SYNCING
+    from monitor.api.sources import SYNCING, links_job_state, llm_job_state
     from monitor.connectors import TYPES
+    from monitor.processing.run import llm_processing_status
 
     for s in session.scalars(select(Source).order_by(Source.type, Source.name)):
         cfg = s.config_json or {}
-        if cfg.get("removed"):
+        if cfg.get("removed") or s.type == "llm":
             continue
         courses = [_course(session.get(Course, cs.course_id)) for cs in s.course_links]
         result.append({"id": s.id, "type": s.type, "type_title": TYPES[s.type].title if s.type in TYPES else s.type,
@@ -553,7 +626,16 @@ def sources_status(request: Request, session: Session = Depends(get_session),
         key=lambda a: a.created_at or datetime.min.replace(tzinfo=UTC),
         reverse=True,
     )[:20]
+    links_prompt = {
+        "new_count": sum(n for (_, st), n in links.items() if st == "new"),
+        "failed_count": sum(n for (_, st), n in links.items() if st == "failed"),
+        "auto_resolve_links": bool(settings.auto_resolve_links),
+        "job": links_job_state(),
+    }
+    llm_summary = {**llm_processing_status(session, settings), "job": llm_job_state()}
     return {
+        "llm_summary": llm_summary,
+        "links_prompt": links_prompt,
         "sources": result,
         "links": [{"kind": k, "status": st, "count": n} for (k, st), n in sorted(links.items())],
         "files": [{"origin": key.split("|")[0], "status": key.split("|")[1], "count": n} for key, n in sorted(files.items())],

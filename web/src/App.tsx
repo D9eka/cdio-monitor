@@ -3,7 +3,9 @@ import CoursePage from "./pages/Course";
 import CoursesPage from "./pages/Courses";
 import ChatPage from "./pages/Chat";
 import DocumentPage from "./pages/Document";
+import ExamPage from "./pages/Exam";
 import FolderPage from "./pages/Folder";
+import KnowledgePage from "./pages/Knowledge";
 import PostPage from "./pages/Post";
 import DigestPage from "./pages/Digest";
 import RecordingPage from "./pages/Recording";
@@ -22,6 +24,8 @@ const NAV = [
   { to: "/tasks", label: "Задачи" },
   { to: "/courses", label: "Курсы" },
   { to: "/schedule", label: "Расписание" },
+  { to: "/knowledge", label: "Знания" },
+  { to: "/exam", label: "Экзамен" },
   { to: "/chat", label: "Агент" },
 ];
 
@@ -79,6 +83,8 @@ function Site() {
           <Route path="/courses/:id" element={<CoursePage />} />
           <Route path="/recordings/:id" element={<RecordingPage />} />
           <Route path="/schedule" element={<SchedulePage />} />
+          <Route path="/knowledge" element={<KnowledgePage />} />
+          <Route path="/exam" element={<ExamPage />} />
           <Route path="/chat" element={<ChatPage />} />
           <Route path="/documents/:id" element={<DocumentPage />} />
           <Route path="/posts/:id" element={<PostPage />} />
