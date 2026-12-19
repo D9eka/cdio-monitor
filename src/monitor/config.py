@@ -4,12 +4,18 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, PrivateAttr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    _isolated_no_env: bool = PrivateAttr(default=False)
+
+    def __init__(self, **values):
+        isolated = ("_env_file" in values and values["_env_file"] is None and "data_dir" not in values)
+        super().__init__(**values)
+        self._isolated_no_env = isolated
 
     database_url: str = "sqlite:///data/monitor.db"
 
@@ -43,6 +49,8 @@ class Settings(BaseSettings):
     # Автообновление раскрывает ссылки только из сообщений за столько дней (по дате сообщения или правки).
     # Старое качается вручную: monitor resolve. 0 — без ограничения
     auto_resolve_days: int = 60
+    # Автоматическая проверка ссылок по таймеру. По умолчанию выключено — сайт спрашивает пользователя на /sources
+    auto_resolve_links: bool = False
 
     # OCR: Tesseract. Пусто — ищется в PATH и в C:\Program Files\Tesseract-OCR
     tesseract_cmd: Path | None = None
@@ -98,6 +106,7 @@ class Settings(BaseSettings):
     chat_max_steps: int = 10
     lmstudio_url: str = "http://127.0.0.1:1234/v1"
     ollama_url: str = "http://127.0.0.1:11434/v1"
+    nightrig_url: str = "http://127.0.0.1:8787"
     embedding_base_url: str | None = None
     embedding_model: str = "text-embedding-bge-m3"
     embedding_api_key: str = "lm-studio"

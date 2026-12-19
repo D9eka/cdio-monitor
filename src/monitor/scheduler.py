@@ -61,12 +61,13 @@ class AutoSync:
         self._scheduler = BackgroundScheduler(timezone=UTC)
         every = self.settings.auto_sync_minutes
         self.add("sources", "Источники: eLearn, ВК, Telegram (если есть живой API)", every, sync_sources)
-        days = self.settings.auto_resolve_days
-        links_title = "Ссылки из сообщений: Диск, eLearn, записи пар" + (f" (за {days} дней)" if days > 0 else "")
-        self.add("links", links_title, every, resolve_new_links)
+        if self.settings.auto_resolve_links:
+            days = self.settings.auto_resolve_days
+            links_title = "Ссылки из сообщений: Диск, eLearn, записи пар" + (f" (за {days} дней)" if days > 0 else "")
+            self.add("links", links_title, every, resolve_new_links)
+            self.add("recheck", "Обновления на Яндекс.Диске", RARE_HOURS * 60, recheck_yadisk)
         self.add("texts", "Текст из документов и OCR", every, normalize_texts)
         self.add("schedule", "Расписание из ЛК", RARE_HOURS * 60, sync_lk)
-        self.add("recheck", "Обновления на Яндекс.Диске", RARE_HOURS * 60, recheck_yadisk)
         self.add("video_copies", "Копии видео по просьбе", VIDEO_COPY_MINUTES, save_video_copies, own_lock=True)
         if self.settings.token_keepalive_minutes > 0:
             self.add("keepalive", "Поддержание доступов (токены и сессии)",

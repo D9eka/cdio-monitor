@@ -90,13 +90,19 @@ def _check_limits(sizes: list[int], limits: Limits) -> None:
 
 
 def _zip_name(info: zipfile.ZipInfo) -> str:
-    # Архивы из русской Windows хранят имена в cp866 без флага UTF-8, zipfile читает их как cp437
+    # Архивы без флага UTF-8 (0x800): macOS/Linux часто пишут UTF-8, русская Windows — cp866
     if info.flag_bits & 0x800:
         return info.filename
     try:
-        return info.filename.encode("cp437").decode("cp866")
-    except (UnicodeEncodeError, UnicodeDecodeError):
+        raw = info.filename.encode("cp437")
+    except UnicodeEncodeError:
         return info.filename
+    for enc in ("utf-8", "cp866"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return info.filename
 
 
 def _extract_zip(path: Path, dest: Path, limits: Limits) -> list[ExtractedFile]:
@@ -120,9 +126,16 @@ def _extract_zip(path: Path, dest: Path, limits: Limits) -> list[ExtractedFile]:
 
         result = []
         written = 0
-        for info, name in members:
+        dest.mkdir(parents=True, exist_ok=True)
+        for idx, (info, name) in enumerate(members):
             target = dest / name
-            target.parent.mkdir(parents=True, exist_ok=True)
+            # На Windows для очень длинных путей (>= 240 символов) используем короткое временное имя,
+            # чтобы не упираться в лимит MAX_PATH (260), сохраняя настоящее имя в ExtractedFile.name
+            if len(str(target.resolve())) >= 240:
+                suffix = PurePosixPath(name).suffix[:16]
+                target = dest / f"f_{idx:05d}{suffix}"
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
             with zf.open(info) as src, target.open("wb") as out:
                 # Заголовкам архива верить нельзя: считаем реально распакованное
                 while block := src.read(1024 * 1024):
