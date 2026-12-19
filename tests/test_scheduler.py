@@ -17,8 +17,12 @@ def make(engine, tmp_path, minutes=60):
 
 def test_default_jobs_without_telegram_api(engine, tmp_path):
     auto = make(engine, tmp_path)
-    assert list(auto.jobs) == ["sources", "links", "texts", "schedule", "recheck", "video_copies", "keepalive"]  # нет ключа нейронки
+    assert list(auto.jobs) == ["sources", "texts", "schedule", "video_copies", "keepalive"]  # нет ключа нейронки и auto_resolve_links=False
     assert auto.jobs["sources"][0].every_minutes == 60 and auto.jobs["schedule"][0].every_minutes == 360
+
+    settings_with_links = Settings(_env_file=None, data_dir=tmp_path / "data", auto_sync_minutes=60, auto_resolve_links=True)
+    auto_links = AutoSync(settings_with_links, make_session_factory(engine))
+    assert list(auto_links.jobs) == ["sources", "links", "recheck", "texts", "schedule", "video_copies", "keepalive"]
 
 
 def test_failing_job_does_not_stop_others(engine, tmp_path):

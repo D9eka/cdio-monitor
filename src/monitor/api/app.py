@@ -55,20 +55,55 @@ OPEN_API = ("/api/me", "/api/auth/")
 NO_GROUP_API = ("/api/me", "/api/join/", "/api/auth/")
 
 
+def _origin_tuple(url: str) -> tuple[str, str, int | None] | None:
+    from urllib.parse import urlsplit
+
+    if not url:
+        return None
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if not parts.scheme or not parts.hostname:
+        return None
+    port = parts.port
+    if port is None:
+        port = 443 if parts.scheme.lower() == "https" else 80 if parts.scheme.lower() == "http" else None
+    return parts.scheme.lower(), parts.hostname.lower(), port
+
+
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "testserver", "test"})
+
+
 @app.middleware("http")
 async def guard(request: Request, call_next):
-    """Режим с доступом из интернета: вход и группа обязательны для всего API, изменения — только со своего адреса."""
+    """Режим с доступом из интернета: вход и группа обязательны для всего API, изменения — только со своего адреса.
+    В локальном режиме защищаем API от DNS-rebinding и межсайтовых CSRF-запросов."""
     from monitor.api import deps
 
     # Через те же зависимости, что у API: тесты подменяют настройки и базу в одном месте
     overrides = request.app.dependency_overrides
     cfg = overrides.get(deps.settings, deps.settings)()
     path = request.url.path
-    if not auth.public(cfg) or not path.startswith("/api/"):
+    if not auth.public(cfg):
+        if path.startswith("/api/"):
+            raw_host = (request.headers.get("host") or "").split(":", 1)[0].strip("[]").lower()
+            if raw_host and raw_host not in _LOCAL_HOSTS:
+                return JSONResponse({"detail": "Недопустимый Host в локальном режиме"}, status_code=403)
+            if request.method not in ("GET", "HEAD", "OPTIONS"):
+                origin = request.headers.get("origin") or ""
+                if origin:
+                    orig = _origin_tuple(origin)
+                    if orig is None or orig[1] not in _LOCAL_HOSTS:
+                        return JSONResponse({"detail": "Запрос не с локального сайта Монитора"}, status_code=403)
+        return await call_next(request)
+    if not path.startswith("/api/"):
         return await call_next(request)
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         origin = request.headers.get("origin") or request.headers.get("referer") or ""
-        if not origin.startswith(cfg.public_url.rstrip("/")):
+        expected = _origin_tuple(cfg.public_url)
+        actual = _origin_tuple(origin)
+        if expected is None or actual != expected:
             return JSONResponse({"detail": "Запрос не с сайта Монитора"}, status_code=403)
     if path.startswith(OPEN_API):
         return await call_next(request)
@@ -121,8 +156,9 @@ def spa(path: str):
     """Все адреса, кроме /api, отдают приложение: маршруты разбирает React Router."""
     if path.startswith("api/"):
         return JSONResponse({"detail": "Нет такого адреса API"}, status_code=404)
-    target = WEB_DIST / path
-    if path and target.is_file():
+    base = WEB_DIST.resolve()
+    target = (WEB_DIST / path).resolve()
+    if path and target.is_relative_to(base) and target.is_file():
         return FileResponse(target)
     index = WEB_DIST / "index.html"
     if not index.exists():

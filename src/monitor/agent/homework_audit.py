@@ -121,17 +121,17 @@ def _build_task_context(session: Session, settings: Settings, task: Task) -> tup
         hit_lines = []
         for h in hits:
             sid = f"S{len(citations) + 1}"
-            if h.kind == "item":
-                url = f"/posts/{h.target_id}"
-            elif h.locator and "t_start" in h.locator:
-                url = f"/recordings/{h.target_id}?t={int(h.locator['t_start'])}"
+            if h.type == "item":
+                url = f"/posts/{h.id}"
+            elif h.locator and h.locator.get("t") is not None:
+                url = f"/recordings/{h.id}?t={int(h.locator['t'])}"
             else:
-                url = f"/documents/{h.target_id}"
+                url = f"/documents/{h.id}"
             citations.append(
                 {
                     "id": sid,
-                    "kind": h.kind,
-                    "title": h.title or f"Материал #{h.target_id}",
+                    "kind": h.type,
+                    "title": h.title or f"Материал #{h.id}",
                     "url": url,
                     "snippet": (h.snippet or "")[:160],
                 }

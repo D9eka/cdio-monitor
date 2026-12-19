@@ -56,9 +56,17 @@ def post(factory, *texts):
         s.commit()
 
 
-def run(factory, settings, disk, recheck=False):
+def run(factory, settings, disk, recheck=False, retry_failed=False):
     return asyncio.run(
-        resolve_links("yadisk", factory, settings, recheck=recheck, transport=disk.transport(), retry_delay=0)
+        resolve_links(
+            "yadisk",
+            factory,
+            settings,
+            recheck=recheck,
+            retry_failed=retry_failed,
+            transport=disk.transport(),
+            retry_delay=0,
+        )
     )
 
 
@@ -260,9 +268,10 @@ def test_api_error_on_one_link_does_not_stop_others(factory, settings, disk):
     with factory() as s:
         failed = s.scalar(select(Link).where(Link.status == "failed"))
         assert "500" in failed.error
-    # ошибочная ссылка повторяется и без --recheck
+    # ошибочная ссылка НЕ повторяется сама, а повторяется при явном retry_failed=True
     disk.fail_500.clear()
-    assert run(factory, settings, disk).links == {"resolved": 1}
+    assert run(factory, settings, disk).links == {}
+    assert run(factory, settings, disk, retry_failed=True).links == {"resolved": 1}
 
 
 def test_rate_limit_is_retried(factory, settings, disk):
@@ -287,7 +296,8 @@ def test_failed_download_is_retried_without_recheck(factory, settings, disk):
     [broken] = [a for a in (art(factory, "a.txt"), art(factory, "b.txt")) if a.status == "failed"]
     assert "500" in broken.meta_json["error"]
 
-    report = run(factory, settings, disk)  # обычный прогон, без --recheck
+    assert run(factory, settings, disk).links == {}  # обычный прогон без retry_failed не трогает failed
+    report = run(factory, settings, disk, retry_failed=True)  # явный повтор упавших
     assert report.links == {"resolved": 1}
     assert report.stats.downloaded_files == 1
     fixed = art(factory, broken.title)

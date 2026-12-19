@@ -21,7 +21,7 @@ from monitor.agent import providers as prov_mod
 from monitor.agent import skills as skills_mod
 from monitor.agent import workspace as ws
 from monitor.agent.runner import delete_thread_tag, get_thread_tag, run_agent_stream
-from monitor.api.deps import Viewer, get_session, settings as get_settings, viewer
+from monitor.api.deps import Viewer, get_session, require_steward, settings as get_settings, viewer
 from monitor.artifacts import recording_info
 from monitor.config import Settings
 from monitor.db import make_session_factory
@@ -352,7 +352,7 @@ class CustomProvidersBody(BaseModel):
 async def put_providers(
     body: CustomProvidersBody,
     cfg: Settings = Depends(get_settings),
-    _v: Viewer = Depends(viewer),
+    _v: Viewer = Depends(require_steward),
 ) -> list[dict]:
     prov_mod.save_custom_providers(cfg, body.providers)
     specs = await prov_mod.discover_providers(cfg, probe=True)
@@ -371,7 +371,7 @@ def get_hidden_providers(
 async def delete_provider(
     provider_id: str,
     cfg: Settings = Depends(get_settings),
-    _v: Viewer = Depends(viewer),
+    _v: Viewer = Depends(require_steward),
 ) -> dict:
     mode = prov_mod.remove_provider(cfg, provider_id)
     specs = await prov_mod.discover_providers(cfg, probe=True)
@@ -386,7 +386,7 @@ async def delete_provider(
 async def restore_provider(
     provider_id: str,
     cfg: Settings = Depends(get_settings),
-    _v: Viewer = Depends(viewer),
+    _v: Viewer = Depends(require_steward),
 ) -> dict:
     hidden = prov_mod.restore_hidden_provider(cfg, provider_id)
     specs = await prov_mod.discover_providers(cfg, probe=True)
@@ -420,7 +420,7 @@ async def get_model_prefs(
 async def put_model_prefs(
     body: ModelPrefsBody,
     cfg: Settings = Depends(get_settings),
-    _v: Viewer = Depends(viewer),
+    _v: Viewer = Depends(require_steward),
 ) -> dict:
     prov_mod.save_model_prefs(
         cfg,
@@ -451,7 +451,7 @@ def post_digest(
     body: DigestStartBody,
     request: Request,
     cfg: Settings = Depends(get_settings),
-    _v: Viewer = Depends(viewer),
+    _v: Viewer = Depends(require_steward),
 ) -> dict:
     return digest_mod.start_digest_background(
         _session_factory(request),
@@ -481,7 +481,7 @@ def post_embeddings(
     body: EmbedStartBody,
     request: Request,
     cfg: Settings = Depends(get_settings),
-    _v: Viewer = Depends(viewer),
+    _v: Viewer = Depends(require_steward),
 ) -> dict:
     return embed_mod.start_embedding_background(
         _session_factory(request),
@@ -539,7 +539,7 @@ def write_agent_file(
     path: str,
     body: FileWriteBody,
     cfg: Settings = Depends(get_settings),
-    _v: Viewer = Depends(viewer),
+    _v: Viewer = Depends(require_steward),
 ) -> dict:
     try:
         wf = ws.write_text(cfg, scope, path, body.content)
@@ -553,7 +553,7 @@ def remove_agent_file(
     scope: str,
     path: str,
     cfg: Settings = Depends(get_settings),
-    _v: Viewer = Depends(viewer),
+    _v: Viewer = Depends(require_steward),
 ) -> dict:
     try:
         ok = ws.delete_file(cfg, scope, path)
@@ -590,7 +590,7 @@ def put_skill(
     name: str,
     body: SkillBody,
     cfg: Settings = Depends(get_settings),
-    _v: Viewer = Depends(viewer),
+    _v: Viewer = Depends(require_steward),
 ) -> dict:
     try:
         sk = skills_mod.save_skill(
@@ -609,7 +609,7 @@ def put_skill(
 
 
 @router.delete("/agent/skills/{name}")
-def remove_skill(name: str, cfg: Settings = Depends(get_settings), _v: Viewer = Depends(viewer)) -> dict:
+def remove_skill(name: str, cfg: Settings = Depends(get_settings), _v: Viewer = Depends(require_steward)) -> dict:
     ok = skills_mod.delete_skill(cfg, name)
     if not ok:
         raise HTTPException(404, "Пользовательский навык не найден (встроенные нельзя удалить, только переопределить)")
@@ -630,13 +630,13 @@ class McpBody(BaseModel):
 
 
 @router.put("/agent/mcp")
-def put_mcp(body: McpBody, cfg: Settings = Depends(get_settings), _v: Viewer = Depends(viewer)) -> dict:
+def put_mcp(body: McpBody, cfg: Settings = Depends(get_settings), _v: Viewer = Depends(require_steward)) -> dict:
     configs = mcp_mod.save_mcp_configs(cfg, body.servers)
     return {"servers": {k: v.to_dict() for k, v in configs.items()}}
 
 
 @router.post("/agent/mcp/{name}/test")
-async def test_mcp(name: str, cfg: Settings = Depends(get_settings), _v: Viewer = Depends(viewer)) -> dict:
+async def test_mcp(name: str, cfg: Settings = Depends(get_settings), _v: Viewer = Depends(require_steward)) -> dict:
     configs = mcp_mod.load_mcp_configs(cfg)
     if name not in configs:
         raise HTTPException(404, f"MCP-сервер «{name}» не найден")

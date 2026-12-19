@@ -441,17 +441,17 @@ async def evaluate_exam_answer(
     ctx_lines: list[str] = [f"Курс: {course.name} ({course.short_name or course.key})"]
     for h in hits:
         sid = f"S{len(citations) + 1}"
-        if h.kind == "item":
-            url = f"/posts/{h.target_id}"
-        elif h.locator and "t_start" in h.locator:
-            url = f"/recordings/{h.target_id}?t={int(h.locator['t_start'])}"
+        if h.type == "item":
+            url = f"/posts/{h.id}"
+        elif h.locator and h.locator.get("t") is not None:
+            url = f"/recordings/{h.id}?t={int(h.locator['t'])}"
         else:
-            url = f"/documents/{h.target_id}"
+            url = f"/documents/{h.id}"
         citations.append(
             {
                 "id": sid,
-                "kind": h.kind,
-                "title": h.title or f"Материал #{h.target_id}",
+                "kind": h.type,
+                "title": h.title or f"Материал #{h.id}",
                 "url": url,
                 "snippet": (h.snippet or "")[:180],
             }
@@ -497,16 +497,42 @@ async def evaluate_exam_answer(
         temperature=0.2,
     )
     raw = (resp.choices[0].message.content or "").strip()
+    parse_failed = False
     try:
         parsed = _parse_json_object(raw)
     except Exception:
+        parse_failed = True
         parsed = {
-            "score": 50,
-            "verdict": "partial",
+            "score": None,
+            "verdict": "unscored",
             "summary": _THINK_RE.sub("", raw).strip()[:800],
             "correct_points": [],
             "missing_points": [],
             "study_hint": "",
+        }
+
+    if parse_failed:
+        feedback = {
+            "summary": str(parsed.get("summary") or "").strip(),
+            "correct_points": [],
+            "missing_points": [],
+            "study_hint": "",
+            "model_answer": "",
+            "citations": citations,
+        }
+        return {
+            "id": None,
+            "course_id": course.id,
+            "question_id": qid,
+            "topic": topic,
+            "question": q_clean,
+            "answer": ans,
+            "score": None,
+            "verdict": "unscored",
+            "feedback": feedback,
+            "provider": spec.id,
+            "model": model_name,
+            "created_at": datetime.now(UTC).isoformat(),
         }
 
     score = max(0, min(100, int(parsed.get("score") or 0)))
@@ -514,7 +540,7 @@ async def evaluate_exam_answer(
     if verdict not in ("strong", "partial", "weak"):
         verdict = "strong" if score >= 75 else "partial" if score >= 45 else "weak"
 
-    hint = str(parsed.get("study_hint") or parsed.get("model_answer") or "").strip()
+    hint = str(parsed.get("study_hint") or "").strip()
     feedback = {
         "summary": str(parsed.get("summary") or "").strip(),
         "correct_points": [str(x).strip() for x in (parsed.get("correct_points") or []) if str(x).strip()],
