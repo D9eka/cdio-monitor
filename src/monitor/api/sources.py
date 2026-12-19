@@ -153,6 +153,271 @@ def _own(session: Session, user: User, source_id: int) -> Source:
 
 
 SYNCING: dict[int, dict] = {}
+LLM_JOB: dict[str, Any] | None = None
+_LLM_LOCK = threading.Lock()
+LINKS_JOB: dict[str, Any] | None = None
+_LINKS_LOCK = threading.Lock()
+
+
+def links_job_state() -> dict[str, Any] | None:
+    return dict(LINKS_JOB) if LINKS_JOB is not None else None
+
+
+class LinksResolveBody(BaseModel):
+    kinds: list[str] | None = None
+    retry_failed: bool = False
+    recheck: bool = False
+
+
+class LinksSkipBody(BaseModel):
+    statuses: list[str] = ["new", "failed"]
+    kinds: list[str] | None = None
+
+
+@router.post("/links/resolve", dependencies=STEWARD)
+def links_resolve_now(
+    request: Request,
+    body: LinksResolveBody | None = None,
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Запускает проверку ссылок в фоне по явному запросу пользователя."""
+    global LINKS_JOB
+    from monitor.resolvers import RESOLVERS, resolve_links
+    from monitor.scheduler import LINK_KINDS, fresh_since
+
+    payload = body or LinksResolveBody()
+    kinds = [k for k in (payload.kinds or list(LINK_KINDS)) if k in RESOLVERS]
+    with _LINKS_LOCK:
+        if LINKS_JOB is not None and LINKS_JOB.get("status") == "running":
+            return dict(LINKS_JOB)
+        LINKS_JOB = {
+            "status": "running",
+            "stage": kinds[0] if kinds else "done",
+            "resolved": 0,
+            "failed": 0,
+            "skipped": 0,
+            "started_at": datetime.now(UTC).isoformat(),
+            "finished_at": None,
+            "error": None,
+        }
+
+    factory = _factory(request)
+    since = fresh_since(settings)
+
+    def _run() -> None:
+        global LINKS_JOB
+        try:
+            async def _all():
+                resolved = failed = skipped = 0
+                errors: list[str] = []
+                for kind in kinds:
+                    if LINKS_JOB is not None:
+                        LINKS_JOB.update({"stage": kind})
+                    rep = await resolve_links(
+                        kind,
+                        factory,
+                        settings,
+                        recheck=payload.recheck,
+                        retry_failed=payload.retry_failed,
+                        since=since,
+                    )
+                    resolved += rep.links.get("resolved", 0)
+                    failed += rep.links.get("failed", 0)
+                    skipped += rep.links.get("skipped", 0) + rep.links.get("no_access", 0)
+                    errors.extend(rep.errors[:2])
+                return resolved, failed, skipped, errors
+
+            resolved, failed, skipped, errors = asyncio.run(_all())
+            LINKS_JOB = {
+                **(LINKS_JOB or {}),
+                "status": "done",
+                "stage": "done",
+                "resolved": resolved,
+                "failed": failed,
+                "skipped": skipped,
+                "finished_at": datetime.now(UTC).isoformat(),
+                "error": "; ".join(errors[:2]) if errors else None,
+            }
+        except Exception as exc:
+            LINKS_JOB = {
+                **(LINKS_JOB or {}),
+                "status": "failed",
+                "stage": "failed",
+                "finished_at": datetime.now(UTC).isoformat(),
+                "error": f"{type(exc).__name__}: {exc}"[:300],
+            }
+
+    threading.Thread(target=_run, daemon=True).start()
+    return dict(LINKS_JOB)
+
+
+@router.post("/links/skip", dependencies=STEWARD)
+def links_skip_now(
+    body: LinksSkipBody | None = None,
+    session: Session = Depends(get_session),
+) -> dict:
+    """Помечает указанные ссылки как skipped, чтобы сайт больше о них не спрашивал."""
+    from monitor.models import Link
+
+    payload = body or LinksSkipBody()
+    allowed = [st for st in payload.statuses if st in ("new", "failed")]
+    if not allowed:
+        return {"skipped": 0}
+    q = select(Link).where(Link.status.in_(allowed))
+    if payload.kinds:
+        q = q.where(Link.kind.in_(payload.kinds))
+    count = 0
+    for link in session.scalars(q):
+        link.status = "skipped"
+        link.error = "пропущено пользователем"
+        count += 1
+    session.commit()
+    return {"skipped": count}
+
+
+def llm_job_state() -> dict[str, Any] | None:
+    return dict(LLM_JOB) if LLM_JOB is not None else None
+
+
+@router.post("/llm/analyze", dependencies=STEWARD)
+def llm_analyze_now(request: Request, settings: Settings = Depends(get_settings)) -> dict:
+    """Запустить разбор новых постов, документов, расшифровок пар и финальную консолидацию задач в фоне."""
+    global LLM_JOB
+    from monitor.llm import configured as llm_configured
+    from monitor.processing.consolidate import consolidate_tasks
+    from monitor.processing.run import analyze_documents, analyze_posts, analyze_transcripts
+
+    llm_factory = getattr(request.app.state, "llm_factory", None)
+    if llm_factory is None and not llm_configured(settings):
+        raise HTTPException(400, "Нейронка не настроена: выберите локальную модель или укажите LLM_API_KEY в .env")
+
+    with _LLM_LOCK:
+        if LLM_JOB is not None and LLM_JOB.get("status") == "running":
+            return dict(LLM_JOB)
+        LLM_JOB = {
+            "status": "running",
+            "stage": "posts",
+            "done": 0,
+            "total": 0,
+            "posts_done": 0,
+            "documents_done": 0,
+            "transcripts_done": 0,
+            "tasks": 0,
+            "failed": 0,
+            "started_at": datetime.now(UTC).isoformat(),
+            "finished_at": None,
+            "error": None,
+        }
+
+    factory = _factory(request)
+    cfg = settings
+
+    def _run() -> None:
+        global LLM_JOB
+        try:
+            from monitor.llm import Llm
+
+            async def _run_all():
+                llm_client = llm_factory() if llm_factory is not None else Llm(cfg)
+
+                def _on_posts(done: int, total: int) -> None:
+                    if LLM_JOB is not None:
+                        LLM_JOB.update({"stage": "posts", "done": done, "total": total})
+
+                p_stats = await analyze_posts(factory, cfg, llm=llm_client, progress=_on_posts)
+
+                def _on_docs(done: int, total: int) -> None:
+                    if LLM_JOB is not None:
+                        LLM_JOB.update({"stage": "documents", "done": done, "total": total})
+
+                if LLM_JOB is not None:
+                    LLM_JOB.update({"stage": "documents", "done": 0, "total": 0})
+                d_stats = await analyze_documents(factory, cfg, llm=llm_client, progress=_on_docs)
+
+                def _on_pairs(done: int, total: int) -> None:
+                    if LLM_JOB is not None:
+                        LLM_JOB.update({"stage": "transcripts", "done": done, "total": total})
+
+                if LLM_JOB is not None:
+                    LLM_JOB.update({"stage": "transcripts", "done": 0, "total": 0})
+                t_stats = await analyze_transcripts(factory, cfg, llm=llm_client, progress=_on_pairs)
+
+                total_tasks = p_stats.tasks + d_stats.tasks + t_stats.tasks
+                c_stats = None
+                if total_tasks > 0 or p_stats.done + d_stats.done + t_stats.done > 0:
+                    if LLM_JOB is not None:
+                        LLM_JOB.update({"stage": "consolidate", "done": 0, "total": 1})
+                    try:
+                        c_stats = await consolidate_tasks(factory, cfg, llm=llm_client)
+                    except Exception as exc:
+                        import logging
+
+                        logging.getLogger(__name__).warning("Ошибка консолидации задач: %s", exc)
+                return p_stats, d_stats, t_stats, c_stats, total_tasks
+
+            p_stats, d_stats, t_stats, c_stats, total_tasks = asyncio.run(_run_all())
+
+            failed = p_stats.failed + d_stats.failed + t_stats.failed
+            errors = (p_stats.errors + d_stats.errors + t_stats.errors)[:3]
+            LLM_JOB = {
+                **(LLM_JOB or {}),
+                "status": "failed" if failed and (p_stats.done + d_stats.done + t_stats.done) == 0 else "done",
+                "stage": "done",
+                "posts_done": p_stats.done,
+                "documents_done": d_stats.done,
+                "transcripts_done": t_stats.done,
+                "tasks": total_tasks,
+                "merged_dropped": c_stats.merged_dropped if c_stats else 0,
+                "assigned_courses": c_stats.assigned_courses if c_stats else 0,
+                "dismissed": c_stats.dismissed if c_stats else 0,
+                "failed": failed,
+                "finished_at": datetime.now(UTC).isoformat(),
+                "error": "; ".join(errors) if errors else None,
+            }
+        except Exception as exc:
+            LLM_JOB = {
+                **(LLM_JOB or {}),
+                "status": "failed",
+                "stage": "failed",
+                "finished_at": datetime.now(UTC).isoformat(),
+                "error": f"{type(exc).__name__}: {exc}"[:300],
+            }
+
+    threading.Thread(target=_run, daemon=True).start()
+    return dict(LLM_JOB)
+
+
+class LlmResetBody(BaseModel):
+    force_all_llm: bool = False
+    clear_cache: bool = True
+    make_backup: bool = True
+
+
+@router.post("/llm/reset", dependencies=STEWARD)
+def llm_reset_now(
+    body: LlmResetBody | None = None,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Безопасный сброс неподтверждённых результатов нейронки с автобэкапом SQLite."""
+    global LLM_JOB
+    from monitor.processing.reset import reset_llm_analysis
+
+    with _LLM_LOCK:
+        if LLM_JOB is not None and LLM_JOB.get("status") == "running":
+            raise HTTPException(409, "Дождитесь окончания текущего прогона нейронки перед сбросом")
+        LLM_JOB = None
+
+    opts = body or LlmResetBody()
+    stats = reset_llm_analysis(
+        session,
+        settings,
+        force_all_llm=opts.force_all_llm,
+        clear_cache=opts.clear_cache,
+        make_backup=opts.make_backup,
+    )
+    session.commit()
+    return stats.to_dict()
 
 
 def _sync_in_background(request: Request, source_id: int) -> None:

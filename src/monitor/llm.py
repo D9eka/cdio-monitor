@@ -8,6 +8,7 @@
 
 import hashlib
 import json
+import re
 import time
 from typing import Any, TypeVar
 
@@ -17,6 +18,9 @@ from sqlalchemy.orm import Session
 
 from monitor.config import Settings
 from monitor.models import LlmRun
+
+_THINK_RE = re.compile(r"(?:<think>.*?</think>|<\|thought\|>.*?(?:<channel\|>|</thought>))", re.S | re.I)
+_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.S | re.I)
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -30,7 +34,21 @@ class LlmError(Exception):
 
 
 def configured(settings: Settings) -> bool:
-    return bool(settings.llm_api_key and settings.llm_model)
+    from monitor.agent.providers import resolve_processing_endpoint
+
+    return resolve_processing_endpoint(settings) is not None
+
+
+def _extract_json_text(text: str) -> str:
+    """Вытаскивает чистый JSON даже если локальная модель обернула его в <think> или ```json."""
+    cleaned = _THINK_RE.sub("", text or "").strip()
+    m = _FENCE_RE.search(cleaned)
+    if m:
+        cleaned = m.group(1).strip()
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start >= 0 and end > start:
+        return cleaned[start : end + 1]
+    return cleaned
 
 
 def schema_hint(schema: type[BaseModel]) -> str:
@@ -40,17 +58,47 @@ def schema_hint(schema: type[BaseModel]) -> str:
 
 class Llm:
     def __init__(self, settings: Settings, client=None):
+        self.is_local = False
         if client is None:
-            if not configured(settings):
-                raise NoLlm("нейронка не настроена: впишите LLM_BASE_URL, LLM_API_KEY и LLM_MODEL в .env")
+            from monitor.agent.providers import resolve_processing_endpoint
+
+            ep = resolve_processing_endpoint(settings)
+            if ep is None:
+                raise NoLlm(
+                    "нейронка не настроена: выберите локальную модель в «Настройке моделей» или впишите LLM_API_KEY и LLM_MODEL в .env"
+                )
             from openai import AsyncOpenAI
 
-            client = AsyncOpenAI(base_url=settings.llm_base_url or None, api_key=settings.llm_api_key,
-                                 timeout=120, max_retries=2)
+            self.is_local = bool(ep["is_local"])
+            client = AsyncOpenAI(
+                base_url=ep["base_url"] or None,
+                api_key=ep["api_key"],
+                timeout=300 if self.is_local else 120,
+                max_retries=1 if self.is_local else 2,
+            )
+            self.model = ep["model"]
+            thinking = ep["thinking"]
+            if self.is_local:
+                self.extra = {
+                    "extra_body": {
+                        "chat_template_kwargs": {"enable_thinking": bool(thinking is True)},
+                        "repeat_penalty": 1.05,
+                    }
+                }
+            else:
+                self.extra = (
+                    {}
+                    if thinking is None
+                    else {"extra_body": {"thinking": {"type": "enabled" if thinking else "disabled"}}}
+                )
+        else:
+            self.model = settings.llm_model or "test"
+            self.extra = (
+                {}
+                if settings.llm_thinking is None
+                else {"extra_body": {"thinking": {"type": "enabled" if settings.llm_thinking else "disabled"}}}
+            )
         self.client = client
-        self.model = settings.llm_model or "test"
-        self.extra = {} if settings.llm_thinking is None else {
-            "extra_body": {"thinking": {"type": "enabled" if settings.llm_thinking else "disabled"}}}
 
     def key(self, task: str, version: int, messages: list[dict]) -> str:
         raw = json.dumps([self.model, task, version, messages], ensure_ascii=False, sort_keys=True)
@@ -79,7 +127,7 @@ class Llm:
             for _ in range(2):
                 text = await self._complete(usage, dialog)
                 try:
-                    result = schema.model_validate(json.loads(text))
+                    result = schema.model_validate(json.loads(_extract_json_text(text)))
                     error = None
                     break
                 except (json.JSONDecodeError, ValidationError) as exc:
@@ -105,8 +153,28 @@ class Llm:
         return result
 
     async def _complete(self, usage: dict, dialog: list[dict]) -> str:
-        resp = await self.client.chat.completions.create(
-            model=self.model, messages=dialog, temperature=0, response_format={"type": "json_object"}, **self.extra)
+        max_tok = 1536
+        try:
+            resp = await self.client.chat.completions.create(
+                model=self.model,
+                messages=dialog,
+                temperature=0,
+                max_tokens=max_tok,
+                response_format={"type": "json_object"},
+                **self.extra,
+            )
+        except Exception:
+            if not self.is_local:
+                raise
+            # Часть локальных серверов отклоняет response_format=json_object или extra_body
+            try:
+                resp = await self.client.chat.completions.create(
+                    model=self.model, messages=dialog, temperature=0, max_tokens=max_tok, **self.extra
+                )
+            except Exception:
+                resp = await self.client.chat.completions.create(
+                    model=self.model, messages=dialog, temperature=0, max_tokens=max_tok
+                )
         u = getattr(resp, "usage", None)
         if u is not None:
             usage["prompt_tokens"] += u.prompt_tokens or 0

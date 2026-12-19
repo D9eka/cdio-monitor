@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api, eventTime, fileUrl, KIND_LABEL, SOURCE_TITLE, type ArtifactInfo, type CalendarEvent, type Deadline, type Item, type Locator, type Pair, type Task } from "./api";
 import { UpdateCard } from "./cards";
 import { useSteward } from "./session";
@@ -443,25 +443,153 @@ export function Highlighted({ text, terms }: { text: string; terms: string[] }) 
   );
 }
 
-// Задача строкой: срок, курс, чек-лист; клик открывает карточку задачи
-export function TaskRow({ task, showCourse = true }: { task: Task; showCourse?: boolean }) {
+// Задача строкой: срок, курс, явные источники (чат / PDF / лекция / eLearn), быстрое подтверждение; клик открывает карточку
+export function TaskRow({
+  task,
+  showCourse = true,
+  onChange,
+}: {
+  task: Task;
+  showCourse?: boolean;
+  onChange?: () => void;
+}) {
+  const nav = useNavigate();
+  const steward = useSteward();
+  const [busy, setBusy] = useState(false);
+  const [confirmedOpt, setConfirmedOpt] = useState<boolean | null>(null);
+  const [dismissedOpt, setDismissedOpt] = useState(false);
+
+  if (dismissedOpt) return null;
+
+  const isConfirmed = confirmedOpt ?? Boolean(task.confirmed ?? task.origin === "manual");
+  const canConfirm = (steward || Boolean(task.personal)) && task.origin === "llm" && !isConfirmed && task.status !== "dismissed";
+  const effectiveStatus = confirmedOpt && task.status === "maybe" ? "open" : task.status;
   const soon = task.deadline && !task.passed && new Date(task.deadline).getTime() - Date.now() < 2 * 86400000;
+  const badges = task.source_badges ?? [];
+
+  const confirmTask = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api.editTask(task.id, {
+        confirmed: true,
+        ...(task.status === "maybe" ? { status: "open" } : {}),
+      });
+      setConfirmedOpt(true);
+      onChange?.();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const dismissTask = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api.editTask(task.id, { status: "dismissed" });
+      setDismissedOpt(true);
+      onChange?.();
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <Link to={`/tasks/${task.id}`} className={`task-row task-${task.status} ${soon ? "deadline-soon" : ""} ${task.passed ? "deadline-passed" : ""}`}>
-      <span className="task-check">{task.status === "done" ? "✔" : task.status === "maybe" ? "?" : "☐"}</span>
+    <div
+      className={`task-row task-${effectiveStatus} ${soon ? "deadline-soon" : ""} ${task.passed ? "deadline-passed" : ""}`}
+      onClick={() => nav(`/tasks/${task.id}`)}
+      role="link"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") nav(`/tasks/${task.id}`);
+      }}
+    >
+      <span className="task-check">{effectiveStatus === "done" ? "✔" : effectiveStatus === "maybe" ? "?" : "☐"}</span>
       <span className="task-body">
         <span className="task-title">
-          {task.title} {showCourse && task.course && <span className="tag">{task.course.short}</span>}
+          <Link to={`/tasks/${task.id}`} className="task-title-link" onClick={(e) => e.stopPropagation()}>
+            {task.title}
+          </Link>{" "}
+          {showCourse && (task.course ? <span className="tag">{task.course.short}</span> : <span className="tag tag-none">без курса</span>)}
           {task.personal && <span className="badge">своя</span>}
           {!!task.mine?.length && <span className="badge badge-mine">изменено у вас</span>}
-          {task.status === "maybe" && <span className="badge badge-check">возможно</span>}
+          {effectiveStatus === "maybe" && <span className="badge badge-check">возможно</span>}
+          {task.origin === "llm" && isConfirmed && (
+            <span className="badge badge-confirmed" title="Задание проверено и защищено от удаления при сбросе нейронки">
+              ✓ подтверждено
+            </span>
+          )}
         </span>
-        <span className="muted small">
-          {task.deadline ? `до ${dayLabel(task.deadline).toLowerCase()}, ${time(task.deadline)} · ${relative(task.deadline)}` : "без срока"}
-          {task.steps_total > 0 && ` · шаги ${task.steps_done}/${task.steps_total}`}
-          {task.first_source?.kind === "recording" && " · с пары"}
+        <span className="task-meta-line muted small">
+          <span>
+            {task.deadline ? `до ${dayLabel(task.deadline).toLowerCase()}, ${time(task.deadline)} · ${relative(task.deadline)}` : "без срока"}
+            {task.deadline && task.deadline_from === "elearn" && (
+              <span className="deadline-origin-tag" title="Официальный срок из eLearn">
+                {" "}
+                · 🎓 срок eLearn
+              </span>
+            )}
+            {task.deadline && task.deadline_from === "llm" && (
+              <span className="deadline-origin-tag" title="Срок распознан нейронкой из текста/лекции">
+                {" "}
+                · ✦ срок от нейронки
+              </span>
+            )}
+            {task.steps_total > 0 && ` · шаги ${task.steps_done}/${task.steps_total}`}
+            {task.source_preview?.author && ` · от ${task.source_preview.author}`}
+          </span>
+          {badges.length > 0 && (
+            <span className="task-source-pills">
+              {badges.map((b, i) =>
+                b.href ? (
+                  <Link
+                    key={`${b.kind}-${b.href}-${i}`}
+                    to={b.href}
+                    className={`source-pill source-pill-${b.kind}`}
+                    title={`Источник задания: ${b.title}${task.source_preview?.quote ? `\n«${task.source_preview.quote}»` : ""}`}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {b.label}
+                  </Link>
+                ) : (
+                  <span key={`${b.kind}-${i}`} className={`source-pill source-pill-${b.kind}`} title={b.title}>
+                    {b.label}
+                  </span>
+                ),
+              )}
+            </span>
+          )}
         </span>
+        {task.source_preview?.quote && (
+          <span className="task-source-quote muted small">«{task.source_preview.quote}»</span>
+        )}
       </span>
-    </Link>
+      {canConfirm && (
+        <span className="task-quick-actions" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className="task-confirm-btn"
+            disabled={busy}
+            onClick={confirmTask}
+            title="Подтвердить, что это реальное учебное задание (сохранится при любом сбросе нейронки)"
+          >
+            ✓ Подтвердить
+          </button>
+          <button
+            type="button"
+            className="task-dismiss-btn"
+            disabled={busy}
+            onClick={dismissTask}
+            title="Это не задание — убрать из списка"
+          >
+            ✕
+          </button>
+        </span>
+      )}
+    </div>
   );
 }

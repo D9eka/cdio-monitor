@@ -1,8 +1,8 @@
-"""Разбор пар нейронкой: какие задания прозвучали в речи (концепт 6.7, второй проход).
+"""Разбор пар нейронкой (VERSION = 3): какие реальные домашние задания прозвучали в речи преподавателя.
 
 Окна ±3 минуты вокруг слов-маркеров (transcribe/run.py) и последние 15 минут пары, соседние окна сливаются.
-По каждому окну нейронка отвечает, есть ли задание, и даёт таймкод. Найденное — задачи с источником
-«пара, таймкод»; на плеере их метки заменяют сырые маркеры. Субтитры сайтов (видео по ссылкам) не разбираем.
+По каждому окну нейронка отвечает, есть ли сдаваемое задание, и даёт точный таймкод.
+Найденное — задачи с явным источником «🎬 Лекция, таймкод» (или склейка same_as с задачей из чата / PDF / eLearn).
 """
 
 from datetime import UTC, datetime, timedelta
@@ -15,10 +15,10 @@ from monitor.artifacts import is_pair_recording, recording_info
 from monitor.llm import Llm, schema_hint
 from monitor.models import Artifact, Chunk, Course, Event, Task, User
 from monitor.processing.posts import WEEKDAYS, _local, semester_start
-from monitor.processing.tasks import TaskOut, apply_task, brief, open_tasks
+from monitor.processing.tasks import TaskOut, apply_task, brief, brief_line, is_bare_deadline_task, open_tasks
 from monitor.transcribe.run import transcript_of
 
-VERSION = 2  # 2: строже про упражнения на самой паре; записи прошлых семестров не разбираются
+VERSION = 3  # 3: строгий фильтр против орг-действий («проверить баллы», «прийти на встречу») и склейка с задачами без курса
 TASK = "transcript"
 AROUND_S = 180
 TAIL_S = 15 * 60
@@ -34,24 +34,28 @@ class WindowAnalysis(BaseModel):
     tasks: list[SpokenTask] = Field(default_factory=list)
 
 
-SYSTEM = f"""Ты помогаешь студенту магистратуры не пропустить задания, которые преподаватель дал устно на паре.
-Тебе дают кусок расшифровки пары с метками времени [мм:сс] или [ч:мм:сс], курс, дату пары и дату следующей пары.
+SYSTEM = f"""Ты помогаешь студенту магистратуры не пропустить реальные домашние задания, которые преподаватель дал устно на паре.
+Тебе дают кусок расшифровки пары с метками времени [мм:сс] или [ч:мм:сс], курс, дату пары, дату следующей пары и уже известные задачи.
 Расшифровка автоматическая, в ней бывают ошибки распознавания.
 
 Ответь строго JSON по схеме:
 {schema_hint(WindowAnalysis)}
 
-Правила:
-- tasks: только домашняя работа — то, что студент должен сделать после пары и сдать, прислать, показать или к чему
-  подготовиться к сроку (эссе, отчёт, доклад, тест, работа к следующей паре, регистрация к дате).
-- Не задания: упражнения прямо на паре («запишите сейчас в заметку», «спросите у GPT», «напишите в чат»), советы
-  и пожелания без результата («посмотрите при желании», «полезно почитать»), «техническое задание» как термин,
-  рассказ о заданиях других групп и прошлых лет. Одно задание, повторённое несколько раз, — одна задача.
-- t — секунда, где задание прозвучало; quote — дословная фраза из расшифровки.
+Правила качества (строго):
+- tasks: ТОЛЬКО оцениваемая самостоятельная учебная работа, которую студент должен выполнить после пары и сдать / показать / защитить
+  (эссе, отчёт, лабораторная, презентация, диаграмма, расчёт, тест/коллоквиум, подготовка билетов).
+- КАТЕГОРИЧЕСКИ НЕ ЯВЛЯЮТСЯ ЗАДАНИЯМИ (tasks: []):
+  1) упражнения прямо во время текущей пары («откройте сейчас», «напишите в чат», «давайте обсудим»);
+  2) организационные и бытовые действия без сдаваемой работы: «прийти на пару / встречу-оценивание / консультацию»,
+     «зайти в БРС / проверить выставленные баллы», «скачать презентацию», «написать старосте»;
+  3) необязательные рекомендации для кругозора: «посмотрите при желании мастер-класс / видео», «полезно почитать книгу»;
+  4) «техническое задание (ТЗ)» как инженерный термин лекции, а также рассказы о заданиях прошлых лет или других групп;
+  5) голые упоминания даты без сути работы («до 23 числа всё закрыть») — если это относится к известной задаче, укажи её id в same_as, иначе не создавай пустую задачу.
+- Одно задание, упомянутое преподавателем несколько раз, — ОДНА задача (с шагами в steps).
+- Если преподаватель устно напоминает о задании, которое УЖЕ есть в списке «Известные задачи», обязательно укажи его id в same_as (так к задаче добавится таймкод лекции без создания дубля!).
+- t — секунда записи, где формулируется задание; quote — дословная фраза из расшифровки.
 - deadline считай от даты пары: «к следующей паре» — дата следующей пары; «через неделю» — +7 дней. Не сказано — null.
-- Сомнительное включай с низкой confidence, а не выбрасывай.
-- Если задание — одна из известных задач курса, поставь same_as её id.
-- Ничего нет — tasks: []. Пиши по-русски, коротко."""
+- Ничего нет — tasks: []. Пиши по-русски, конкретно и понятно."""
 
 
 def clock(t: float) -> str:
@@ -108,12 +112,10 @@ def build_window(session: Session, folder: Artifact, span: tuple[float, float], 
             if nxt:
                 n = _local(nxt)
                 lines.append(f"Следующая пара курса: {n:%Y-%m-%d %H:%M} ({WEEKDAYS[n.weekday()]})")
-    if course:
-        known = open_tasks(session, _owner(session), course.id)
-        if known:
-            lines.append("Известные задачи курса:")
-            lines += [f"- id {b['id']}: {b['title']}" + (f", срок {b['deadline']}" if b["deadline"] else "")
-                      for b in map(brief, known)]
+    known = open_tasks(session, _owner(session), course.id if course else None)
+    if known:
+        lines.append("Известные задачи курса:")
+        lines += [brief_line(brief(k)) for k in known]
     a, b = span
     lines.append(f"\nРасшифровка с {clock(a)} до {clock(b)}:")
     lines += [f"[{clock(t)}] {text}" for t, text in segments if a <= t <= b]
@@ -134,7 +136,6 @@ async def analyze(session: Session, llm: Llm, folder: Artifact) -> dict:
     info = recording_info(folder) or {}
     start = datetime.fromisoformat(info["start"]) if info.get("start") else None
     if start is not None and start < semester_start(datetime.now(UTC)):
-        # Запись прошлого семестра: её задания уже не наши, нейронку не зовём
         _save_llm(folder, t, [], skipped="прошлый семестр")
         session.flush()
         return {"windows": 0, "tasks": 0}
@@ -146,14 +147,15 @@ async def analyze(session: Session, llm: Llm, folder: Artifact) -> dict:
         result = await llm.ask(session, TASK, VERSION, messages, WindowAnalysis)
         allowed = {x.id for x in open_tasks(session, user_id, folder.course_id)}
         for out in result.tasks:
-            # Повторный разбор: та же метка (±1 мин) — та же задача
+            if is_bare_deadline_task(out) and out.same_as not in allowed:
+                continue
             same = next((p for p in previous if abs(p["t"] - out.t) < 60 and session.get(Task, p["task_id"])), None)
             task = apply_task(session, out, user_id=user_id, course_id=folder.course_id, allowed_same=allowed,
                               reuse=session.get(Task, same["task_id"]) if same else None,
                               artifact_id=folder.id, locator={"t": round(out.t, 1)})
             found.append({"t": round(out.t, 1), "title": out.title, "task_id": task.id,
                           "confidence": out.confidence, "quote": out.quote[:300]})
-        session.commit()  # до следующего вызова нейронки база свободна
+        session.commit()
     found.sort(key=lambda f: f["t"])
     _save_llm(folder, t, found)
     session.flush()

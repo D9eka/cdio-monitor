@@ -1,31 +1,41 @@
-"""Разбор постов нейронкой: что это за запись, к какому курсу, какие в ней задания и что скачивать.
+"""Разбор постов нейронкой (VERSION = 3): класс записи, курс, задания с явными источниками (чат/файл/ссылка) и копии видео.
 
-Один пост — один вызов. Сначала дешёвый фильтр без нейронки отсекает «+», «спасибо», стикеры.
-В промпт идёт контекст: курс по маппингу (или список курсов, если чат общий), автор и преподаватель ли он,
-на что ответ, вложения и ссылки с названиями наших копий, уже известные задачи курса для склейки.
-Разбирается последняя версия поста; ответ хранится в items.analysis_json, задачи — в tasks.
+Один содержательный пост текущего семестра — один вызов.
+В промпт идёт контекст: курс по маппингу (или список курсов), автор и преподаватель ли он,
+соседние сообщения чата (±2 ч) для точного определения предмета и склейки сроков,
+вложения и скачанные по ссылкам документы с маркерами [doc:ID], уже известные задачи курса (+ задачи без курса).
 """
 
 import hashlib
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from monitor.artifacts import recording_info
+from monitor.artifacts import is_pair_recording, recording_info
 from monitor.llm import Llm, schema_hint
 from monitor.models import Artifact, ArtifactSource, Chunk, Course, Event, Item, Link, Source, Task
-from monitor.processing.tasks import LOCAL_TZ, TaskOut, apply_task, brief, open_tasks
+from monitor.processing.tasks import (
+    LOCAL_TZ,
+    TaskOut,
+    add_task_source,
+    apply_task,
+    brief,
+    brief_line,
+    is_bare_deadline_task,
+    open_tasks,
+)
 from monitor.resolvers import video
 from monitor.updates import CourseIndex
 
-VERSION = 2  # 2: семестр в промпте, у постов прошлых семестров нет задач и копий видео
+VERSION = 3  # 3: окно соседних сообщений чата, тексты файлов по ссылкам [doc:ID], анти-шум и привязка PDF/DOCX источников
 TASK = "post"
 MAX_TEXT = 6000
 MAX_VIDEO_COPY_S = 2 * 3600  # длиннее не ставим в очередь копий сами: решит человек
+NEIGHBOR_WINDOW = timedelta(hours=2)
 
 KINDS = {"assignment": "задание", "deadline": "срок", "material": "материал", "announcement": "объявление",
          "question": "вопрос", "noise": "шум"}
@@ -33,7 +43,18 @@ WEEKDAYS = ["понедельник", "вторник", "среда", "четв�
 
 # «+», «спасибо», «ок», смайлы: короткие реплики без ссылок и цифр
 _NOISE = re.compile(r"^(?:[+!.)(\s]|спасибо\w*|благодар\w*|ок(?:ей)?|хорошо|понял\w*|ясно|да|нет|ага|угу|супер|класс"
-                    r"|thx|thanks|ok|\W)+$", re.I)
+                    r"|принял\w*|добрый\s+день|здравствуйте|всем\s+привет|thx|thanks|ok|\W)+$", re.I)
+
+# Признаки задания, сдачи или переноса срока в коротких репликах студенческого чата
+_TASK_SIGNAL_RE = re.compile(
+    r"(?:задани|дз\b|домашк|сдать|сдаём|сдаем|сдач|дедлайн|срок|край\s+\d{1,2}\b|отчет|отчёт|лаборатор|лаб[уыае]\b|"
+    r"эссе|тест|коллоквиум|презентац|таблиц|диаграмм|bpmn|белбин|belbin|ипр\b|экзамен|зачет|зачёт|вебинар|шаблон|"
+    r"кейс|прислать|пришлите|отправить|отправьте|загрузить|пройти|выполнить|подготовить|оформить|реферат|доклад|"
+    r"билет|защит|анкет|опрос|форм[ауе]|регистрац|перенос|перенесли|продлили|до\s+\d{1,2}\b|"
+    r"надо\s+(?:было\s+)?(?:выбрать|сделать|написать|дать|составить|решить|построить)|"
+    r"к\s+(?:понедельник|вторник|сред|четверг|пятниц|суббот|воскресень|следующ|паре))",
+    re.I,
+)
 
 
 class DownloadOut(BaseModel):
@@ -48,34 +69,44 @@ class PostAnalysis(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     kind: Literal["assignment", "deadline", "material", "announcement", "question", "noise"]
-    course: str | None = Field(None, description="ключ курса из списка, если пост явно про него; иначе null")
+    course: str | None = Field(None, description="ключ курса из списка, если пост или соседний контекст явно про него; иначе null")
     summary: str = Field("", description="одна строка: о чём пост")
     tasks: list[TaskOut] = Field(default_factory=list)
     downloads: list[DownloadOut] = Field(default_factory=list)
 
 
-SYSTEM = f"""Ты помогаешь студенту магистратуры не пропустить задания. Тебе дают один пост из учебного чата или
-со страницы курса (eLearn) и контекст: курсы, автора, дату, вложения, ссылки, уже известные задачи.
+SYSTEM = f"""Ты помогаешь студенту магистратуры вести чистый список реальных учебных заданий.
+Тебе дают один пост из учебного чата или со страницы курса (eLearn) и контекст: курсы, автора, дату,
+соседние сообщения чата, вложенные/скачанные документы [doc:ID], ссылки и уже известные задачи.
 
 Ответь строго JSON по схеме:
 {schema_hint(PostAnalysis)}
 
-Правила:
-- kind: assignment — студентам надо что-то сделать или сдать; deadline — только сообщают или переносят срок уже
-  известного задания; material — лекции, файлы, ссылки для изучения; announcement — организационное: пары, переносы,
-  аудитории; question — вопрос в чат без задания; noise — болтовня, реклама, поздравления.
-- tasks: только задания самому студенту или всей группе. Не задания: личные просьбы одному человеку, вопросы студентов,
-  пересказ чужих заданий из прошлых лет. Сомнительное включай с низкой confidence, а не выбрасывай.
-- Если задание — это одна из известных задач (то же самое, срок перенесли, уточнили), поставь same_as её id.
-  Сообщение «срок перенесли на …» — это та же задача с новым сроком.
-- Пост из прошлого семестра (раньше начала текущего) — задания прошлых потоков: tasks [] и для видео download=false,
-  если в самом посте нет признаков, что это нужно сейчас (срок в текущем семестре).
-- deadline считай от даты поста: «к пятнице» — ближайшая пятница после поста; «к следующей паре» — дата следующей
-  пары курса, если она дана. Время не сказано — 23:59. Срок не сказан — null.
-- course: ключ курса только если пост явно о нём (название, сокращение, преподаватель, тема). Не угадывай.
-- downloads: только по ссылкам с пометкой (video) — нужна ли наша копия видео. Материал к курсу этого семестра — да.
-  Записи прошлых лет, развлекательное, реклама — нет. Остальные ссылки в downloads не включай.
-- Пиши по-русски, коротко."""
+Правила качества (строго):
+- kind:
+  - assignment — студентам дано конкретное учебное задание (эссе, отчёт, лаба, тест, презентация, диаграмма, билеты);
+  - deadline — только сообщают или переносят срок уже известного задания;
+  - material — лекции, записи пар, таймкоды видео, презентации и ссылки для чтения/изучения;
+  - announcement — организационное: расписание, ссылки на созвон, аудитории, баллы в БРС, встречи;
+  - question — вопрос студента в чат без постановки задания;
+  - noise — болтовня, реакции, поздравления, реклама.
+- ОДНО составное задание в одном посте или файле (даже из 2–5 пунктов/вопросов) = ОДНА задача в tasks,
+  а подпункты перечисли внутри поля steps (не дроби один пост с одним ДЗ на несколько карточек tasks!).
+- Разные задачи в одном посте создавай ТОЛЬКО если это явно независимые работы (например «Задание 1: тест Белбина» и «Задание 2: таблица ИПР» в разных файлах).
+- КАТЕГОРИЧЕСКИ НЕ ЯВЛЯЮТСЯ ЗАДАНИЯМИ (tasks: []):
+  1) оглавления и списки таймкодов видеозаписей лекций (даже если там обсуждается тема задания);
+  2) организационные действия без сдаваемой работы: «прийти на пару/встречу», «проверить свои баллы», «скачать/посмотреть видео или мастер-класс для кругозора», «подключиться к созвону»;
+  3) вопросы и обсуждения студентов между собой («а когда сдавать?», «кто сделал 3 пункт?»), личные просьбы одному человеку;
+  4) голые фразы о сроке без названия самого задания («сдать задания до 23 декабря»): если в известных задачах есть то задание, поставь kind="deadline" и укажи его id в same_as; если непонятно, к какой задаче срок — верни tasks: [] (никогда не создавай задачу с пустым названием вроде «Сдать задания до 23 декабря»!).
+- Соседние сообщения чата даны ТОЛЬКО для понимания курса и контекста: НЕ извлекай задачи из соседних сообщений, разбирай только основной «Текст поста» и его документы [doc:ID].
+- Если задание сформулировано внутри прикреплённого документа [doc:ID] (PDF, DOCX, PPTX, веб-материал), обязательно укажи этот целочисленный ID в поле source_files задачи.
+- title делай конкретным и понятным без открытия поста (плохо: «Выполнить задание 1», хорошо: «Тест Белбина и определение командных ролей»).
+- Если это повтор, уточнение или перенос срока одной из «Известных задач» — обязательно поставь same_as равным её id.
+- Пост из прошлого семестра (раньше начала текущего) без срока в текущем семестре: tasks [] и download=false.
+- deadline считай от даты поста: «к пятнице» — ближайшая пятница после поста; «к следующей паре» — дата следующей пары курса. Время не указано — 23:59. Срок не назван — null.
+- course: ключ курса из списка, если пост или соседние сообщения ветки явно указывают предмет/преподавателя.
+- downloads: только по ссылкам с пометкой (video) — нужна ли локальная копия видео для текущего курса.
+- Пиши по-русски, чётко и без воды."""
 
 
 def is_noise(item: Item) -> bool:
@@ -84,7 +115,21 @@ def is_noise(item: Item) -> bool:
         return False
     if not text:
         return not _has_attachments(item)
-    return len(text) < 40 and not re.search(r"\d", text) and bool(_NOISE.match(text))
+    return len(text) < 45 and not re.search(r"\d", text) and bool(_NOISE.match(text))
+
+
+def is_local_chat_chatter(item: Item, source: Source | None, index: CourseIndex) -> bool:
+    """Короткая студенческая переписка в Telegram без ссылок, файлов и признаков задания: не гоняем локальную GPU."""
+    if source is None or source.type != "telegram":
+        return False
+    if item.links or _has_attachments(item):
+        return False
+    if index.teacher_course(item.author) is not None:
+        return False
+    text = (item.text or "").strip()
+    if len(text) >= 150:
+        return False
+    return not bool(_TASK_SIGNAL_RE.search(text))
 
 
 def _has_attachments(item: Item) -> bool:
@@ -95,17 +140,35 @@ def _has_attachments(item: Item) -> bool:
         select(ArtifactSource.id).where(ArtifactSource.item_id == item.id).limit(1)) is not None
 
 
-def text_hash(item: Item) -> str:
+def _base_text_hash(item: Item) -> str:
     raw = (item.text or "") + "\n" + "\n".join(sorted(link.url for link in item.links))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
+def text_hash(item: Item) -> str:
+    from sqlalchemy.orm import object_session
+
+    parts = [(item.text or ""), "\n".join(sorted(link.url for link in item.links))]
+    session = object_session(item)
+    if session is not None:
+        doc_tags = sorted(f"{a.id}:{a.blob_id or ''}:{a.status}" for a in _post_documents(session, item))
+        if doc_tags:
+            parts.append("\n".join(doc_tags))
+    raw = "\n".join(parts)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _hash_matches(item: Item, saved_hash: str | None) -> bool:
+    if not saved_hash:
+        return False
+    return saved_hash == text_hash(item) or saved_hash == _base_text_hash(item)
+
+
 def pending(session: Session, limit: int = 0, since: datetime | None = None) -> list[Item]:
-    """Последние версии постов, которые ещё не разобраны или изменились; новые первыми не важно — по времени."""
-    q = select(Item)  # посты любого источника: Telegram, eLearn, ВК и те, что появятся
+    """Последние версии постов, которые ещё не разобраны или изменились; по времени."""
+    q = select(Item)
     if since is not None:
         q = q.where(Item.created_at >= since)
-    # Архивные и игнорируемые курсы не разбираем: их задания не нужны в напоминаниях (концепт 6.10)
     hidden = {c.id for c in session.scalars(select(Course)) if c.current_status != "active"}
     items = [i for i in session.scalars(q.order_by(Item.created_at, Item.id)) if i.course_id not in hidden]
     latest: dict[tuple, Item] = {}
@@ -114,14 +177,14 @@ def pending(session: Session, limit: int = 0, since: datetime | None = None) -> 
     result = []
     for it in latest.values():
         a = it.analysis_json or {}
-        if a.get("v") != VERSION or a.get("hash") != text_hash(it):
+        if a.get("v") != VERSION or not _hash_matches(it, a.get("hash")):
             result.append(it)
     result.sort(key=lambda i: (i.created_at, i.id))
     return result[:limit] if limit else result
 
 
 def semester_start(now: datetime) -> datetime:
-    """Начало текущего семестра: 1 сентября или 1 февраля. Меняется дважды в год, поэтому кэш промптов живёт."""
+    """Начало текущего семестра: 1 сентября или 1 февраля."""
     local = _local(now)
     if local.month >= 9:
         year, month = local.year, 9
@@ -159,6 +222,48 @@ def _when(dt: datetime) -> str:
     return f"{d:%Y-%m-%d %H:%M} ({WEEKDAYS[d.weekday()]})"
 
 
+def _post_documents(session: Session, item: Item) -> list[Artifact]:
+    """Прямые вложения поста + документы/страницы, скачанные по ссылкам из этого поста (без папок и записей пар)."""
+    direct = list(
+        session.scalars(
+            select(Artifact)
+            .join(ArtifactSource)
+            .where(ArtifactSource.item_id == item.id, Artifact.kind != "folder")
+            .order_by(Artifact.id)
+            .limit(6)
+        )
+    )
+    seen = {a.id for a in direct}
+    for link in item.links:
+        art = _link_artifact(session, link)
+        if art is not None and art.id not in seen and art.kind != "folder" and not is_pair_recording(art):
+            direct.append(art)
+            seen.add(art.id)
+    return direct[:8]
+
+
+def _neighbor_messages(session: Session, item: Item, source: Source | None) -> list[Item]:
+    """До 3 предыдущих и 2 следующих сообщений того же чата/ветки в окне ±2 ч для понимания контекста."""
+    if source is None or source.type not in ("telegram", "vk"):
+        return []
+    low = item.created_at - NEIGHBOR_WINDOW
+    high = item.created_at + NEIGHBOR_WINDOW
+    q = select(Item).where(
+        Item.source_id == item.source_id,
+        Item.id != item.id,
+        Item.created_at >= low,
+        Item.created_at <= high,
+    )
+    if item.thread_id is not None:
+        q = q.where(Item.thread_id == item.thread_id)
+    else:
+        q = q.where(Item.thread_id.is_(None))
+    around = [n for n in session.scalars(q.order_by(Item.created_at, Item.id)) if (n.text or "").strip()]
+    before = [n for n in around if (n.created_at, n.id) < (item.created_at, item.id)][-3:]
+    after = [n for n in around if (n.created_at, n.id) > (item.created_at, item.id)][:2]
+    return before + after
+
+
 def build_messages(session: Session, item: Item, courses: list[Course], index: CourseIndex) -> list[dict]:
     source = session.get(Source, item.source_id)
     course_id = mapped_course(item)
@@ -184,30 +289,42 @@ def build_messages(session: Session, item: Item, courses: list[Course], index: C
             Event.starts_at > item.created_at))
         if nxt:
             lines.append(f"Следующая пара этого курса после поста: {_when(nxt)}")
+    parent_id = None
     if item.reply_to_external_id:
         parent = session.scalar(select(Item).where(Item.source_id == item.source_id,
                                                    Item.external_id == item.reply_to_external_id))
         if parent and parent.text:
+            parent_id = parent.id
             lines.append(f"Ответ на сообщение ({parent.author}): {parent.text[:600]}")
+
+    neighbors = [n for n in _neighbor_messages(session, item, source) if n.id != parent_id]
+    if neighbors:
+        lines.append("\nСоседние сообщения в этом чате (±2 ч, только для контекста предмета и темы):")
+        for n in neighbors:
+            t_str = _local(n.created_at).strftime("%H:%M")
+            who_n = n.author or "участник"
+            snippet = " ".join((n.text or "").split())[:260]
+            lines.append(f"- [{t_str}] {who_n}: {snippet}")
+
     lines.append("\nТекст поста:\n" + ((item.text or "").strip()[:MAX_TEXT] or "(без текста)"))
 
-    files = list(session.scalars(select(Artifact).join(ArtifactSource).where(
-        ArtifactSource.item_id == item.id, Artifact.kind != "folder").limit(5)))
+    files = _post_documents(session, item)
     if files:
-        lines.append("\nВложения:")
+        lines.append("\nПрикреплённые документы и материалы по ссылкам:")
         for f in files:
-            text = " ".join(c.text or "" for c in session.scalars(
-                select(Chunk).where(Chunk.artifact_id == f.id).order_by(Chunk.position).limit(3)))
-            lines.append(f"- {f.title}" + (f": {text[:800]}" if text.strip() else ""))
+            chunks = list(
+                session.scalars(select(Chunk).where(Chunk.artifact_id == f.id).order_by(Chunk.position).limit(4))
+            )
+            text = " ".join((c.text or "").strip() for c in chunks if (c.text or "").strip())
+            lines.append(f"- [doc:{f.id}] «{f.title or 'документ'}»" + (f": {text[:1100]}" if text else ""))
     if item.links:
         lines.append("\nСсылки:")
         for link in item.links:
             lines.append(f"- {link.url} ({link.kind}" + _link_note(session, link) + ")")
     known = open_tasks(session, source.user_id, course_id, exclude=_previous_tasks(session, item))
     if known:
-        lines.append("\nИзвестные задачи" + (" этого курса" if course else "") + ":")
-        lines += [f"- id {t['id']}: {t['title']}" + (f", срок {t['deadline']}" if t["deadline"] else "")
-                  for t in map(brief, known)]
+        lines.append("\nИзвестные задачи" + (" этого курса и без курса" if course else "") + ":")
+        lines += [brief_line(brief(t)) for t in known]
     return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": "\n".join(lines)}]
 
 
@@ -216,6 +333,8 @@ def _link_note(session: Session, link: Link) -> str:
     if art is None:
         return ""
     note = f", у нас: «{art.title}»"
+    if art.kind != "folder" and not is_pair_recording(art):
+        note += f" [doc:{art.id}]"
     info = recording_info(art)
     if info and info.get("duration_s"):
         note += f", {info['duration_s'] // 60} мин"
@@ -228,9 +347,18 @@ def _link_artifact(session: Session, link: Link) -> Artifact | None:
 
 
 async def analyze(session: Session, llm: Llm, item: Item, courses: list[Course], index: CourseIndex) -> dict:
-    """Разбирает пост и применяет ответ. Возвращает, что получилось: kind, сколько задач, сколько видео в очередь."""
+    """Разбирает пост и применяет ответ. Возвращает kind, сколько задач и сколько видео поставлено в очередь."""
     source = session.get(Source, item.source_id)
+    official = _official_deadline(session, item)
     if is_noise(item):
+        result = PostAnalysis(kind="noise", summary="")
+        used_llm = False
+    elif llm.is_local and not is_current(item, official):
+        # Архивные записи прошлых семестров не создают ни задач, ни копий видео: не тратим локальную GPU впустую
+        fallback_kind = "material" if (item.links or _has_attachments(item)) else "announcement"
+        result = PostAnalysis(kind=fallback_kind, summary="")
+        used_llm = False
+    elif llm.is_local and is_local_chat_chatter(item, source, index):
         result = PostAnalysis(kind="noise", summary="")
         used_llm = False
     else:
@@ -239,16 +367,85 @@ async def analyze(session: Session, llm: Llm, item: Item, courses: list[Course],
     return apply(session, item, source, result, courses, used_llm)
 
 
+def best_document_locator(
+    session: Session,
+    artifact_id: int,
+    *,
+    quote: str | None = None,
+    title: str | None = None,
+) -> dict | None:
+    """Находит локатор (страницу/слайд/лист) того чанка документа, где реально сформулировано задание."""
+    chunks = list(session.scalars(select(Chunk).where(Chunk.artifact_id == artifact_id).order_by(Chunk.position)))
+    if not chunks:
+        return None
+    quote_norm = " ".join((quote or "").lower().split())
+    if len(quote_norm) >= 12:
+        probe = quote_norm[:80]
+        for ch in chunks:
+            ch_norm = " ".join((ch.text or "").lower().split())
+            if probe in ch_norm:
+                return dict(ch.locator or {})
+    terms = {w for w in re.findall(r"[а-яёa-z0-9]{4,}", f"{quote or ''} {title or ''}".lower())}
+    if terms:
+        best_chunk = None
+        best_score = 0
+        for ch in chunks:
+            ch_words = set(re.findall(r"[а-яёa-z0-9]{4,}", (ch.text or "").lower()))
+            score = len(terms & ch_words)
+            if score > best_score:
+                best_score = score
+                best_chunk = ch
+        if best_chunk is not None and best_score > 0:
+            return dict(best_chunk.locator or {})
+    return dict(chunks[0].locator or {}) if chunks[0].locator else None
+
+
+def _match_task_documents(session: Session, item: Item, out: TaskOut, docs: list[Artifact]) -> list[tuple[Artifact, dict | None]]:
+    """Определяет, из каких именно документов поста (PDF/DOCX/PPTX/веб-страница) взято задание."""
+    doc_candidates = [d for d in docs if d.kind in ("document", "web") or (d.mime or "").startswith("application/")]
+    if not doc_candidates:
+        return []
+    by_id = {d.id: d for d in doc_candidates}
+    chosen: list[Artifact] = [by_id[fid] for fid in out.source_files if fid in by_id]
+
+    if not chosen:
+        quote_norm = " ".join((out.quote or "").lower().split())[:80]
+        title_words = {w for w in re.findall(r"[а-яёa-z0-9]{4,}", (out.title or "").lower())}
+        for d in doc_candidates:
+            chunks = list(
+                session.scalars(select(Chunk).where(Chunk.artifact_id == d.id).order_by(Chunk.position).limit(6))
+            )
+            full_text = " ".join(" ".join((c.text or "").lower().split()) for c in chunks if c.text)
+            if quote_norm and len(quote_norm) >= 18 and quote_norm in full_text:
+                chosen.append(d)
+                continue
+            d_words = {w for w in re.findall(r"[а-яёa-z0-9]{4,}", (d.title or "").lower())}
+            if title_words and (title_words & d_words):
+                chosen.append(d)
+        # Если в посте почти нет своего текста, а прикреплён ровно один документ — задание очевидно в нём
+        if not chosen and len(doc_candidates) == 1 and len((item.text or "").strip()) < 220:
+            chosen.append(doc_candidates[0])
+
+    matched: list[tuple[Artifact, dict | None]] = []
+    seen_ids: set[int] = set()
+    for d in chosen:
+        if d.id in seen_ids:
+            continue
+        seen_ids.add(d.id)
+        loc = best_document_locator(session, d.id, quote=out.quote, title=out.title) or {}
+        loc["via_item_id"] = item.id
+        matched.append((d, loc))
+    return matched
+
+
 def apply(session: Session, item: Item, source: Source, result: PostAnalysis, courses: list[Course],
           used_llm: bool = True) -> dict:
     by_key = {c.key: c for c in courses}
-    # Склеивать можно с теми задачами, что были в промпте: до того, как курс угадан
     course_id = mapped_course(item)
     allowed = {t.id for t in open_tasks(session, source.user_id, course_id, exclude=_previous_tasks(session, item))}
     analysis = {"v": VERSION, "hash": text_hash(item), "kind": result.kind, "summary": result.summary,
                 "llm": used_llm, "at": datetime.now(UTC).isoformat()}
     if course_id is None:
-        # Курс угадывает нейронка только там, где маппинг его не дал; передумала — курс снимается
         guessed = by_key.get(result.course)
         item.course_id = guessed.id if guessed else None
         analysis["course_id"] = item.course_id
@@ -258,14 +455,33 @@ def apply(session: Session, item: Item, source: Source, result: PostAnalysis, co
     current = is_current(item, official)
     analysis["current"] = current
     task_ids = []
-    # Прошлый семестр: задачи прошлых потоков не заводим, даже если нейронка их нашла
+    docs = _post_documents(session, item) if current else []
     if result.kind != "noise" and current:
-        for i, out in enumerate(result.tasks):
+        valid_tasks = [
+            out for out in result.tasks
+            if not (is_bare_deadline_task(out) and out.same_as not in allowed and official is None)
+        ]
+        for i, out in enumerate(valid_tasks):
             reuse = session.get(Task, previous[i]) if i < len(previous) else None
-            task = apply_task(session, out, user_id=source.user_id, course_id=item.course_id, allowed_same=allowed,
-                              reuse=reuse, item_id=item.id,
-                              official_deadline=official.starts_at if official and len(result.tasks) == 1 else None)
-            if official and len(result.tasks) == 1:
+            task = apply_task(
+                session,
+                out,
+                user_id=source.user_id,
+                course_id=item.course_id,
+                allowed_same=allowed,
+                reuse=reuse,
+                item_id=item.id,
+                official_deadline=official.starts_at if official and len(valid_tasks) == 1 else None,
+            )
+            for doc_art, doc_loc in _match_task_documents(session, item, out, docs):
+                add_task_source(
+                    session,
+                    task,
+                    artifact_id=doc_art.id,
+                    locator=doc_loc,
+                    quote=out.quote or doc_art.title,
+                )
+            if official and len(valid_tasks) == 1:
                 official.task_id = task.id
             task_ids.append(task.id)
     analysis["tasks"] = task_ids

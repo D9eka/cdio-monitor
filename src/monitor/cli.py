@@ -869,6 +869,86 @@ def llm_transcripts(
     _llm_report(asyncio.run(analyze_transcripts(factory, settings, limit=limit, progress=progress)), "записи")
 
 
+@llm_app.command("docs")
+def llm_docs(
+    limit: int = typer.Option(0, help="Сколько документов разобрать; 0 — все"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Показать, сколько уйдёт в нейронку, без вызовов"),
+) -> None:
+    """Найти задания в отдельных документах (PDF / DOCX / PPTX) из папок курсов."""
+    from monitor.processing.run import analyze_documents, dry_run_documents
+
+    settings, factory, ready = _llm_setup()
+    if dry_run or not ready:
+        with factory() as session:
+            stats, sample = dry_run_documents(session, limit)
+        _show_sample(sample)
+        typer.echo(f"Документов: {stats.done}; примерно {stats.tokens_estimate:,} токенов".replace(",", " "))
+        if not ready:
+            _fail("Нейронка не настроена: выберите модель в Настройке моделей или укажите LLM_API_KEY в .env")
+        return
+
+    def progress(i: int, total: int) -> None:
+        typer.echo(f"  {i}/{total}", err=True)
+
+    _llm_report(asyncio.run(analyze_documents(factory, settings, limit=limit, progress=progress)), "документы")
+
+
+@llm_app.command("consolidate")
+def llm_consolidate() -> None:
+    """Объединить дубли задач, привязать курсы к задачам без курса и отсеять организационный шум."""
+    from monitor.processing.consolidate import consolidate_tasks
+
+    settings, factory, ready = _llm_setup()
+    if not ready:
+        _fail("Нейронка не настроена: выберите модель в Настройке моделей или укажите LLM_API_KEY в .env")
+    stats = asyncio.run(consolidate_tasks(factory, settings))
+    typer.echo(
+        f"Проверено задач: {stats.inspected}; слито дублей: {stats.merged_dropped}; "
+        f"проставлен курс: {stats.assigned_courses}; отсеяно шума: {stats.dismissed}"
+    )
+
+
+@llm_app.command("reset")
+def llm_reset(
+    all_llm: bool = typer.Option(False, "--all-llm", help="Удалить ВСЕ LLM-задачи, включая подтверждённые"),
+    keep_cache: bool = typer.Option(False, "--keep-cache", help="Не очищать кэш вызовов llm_runs"),
+    no_backup: bool = typer.Option(False, "--no-backup", help="Не создавать резервную копию monitor.db.bak-*"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Без интерактивного подтверждения"),
+) -> None:
+    """Безопасно сбросить результаты разбора нейронки (сохранив посты, файлы, ручные и подтверждённые задачи)."""
+    from monitor.processing.reset import preview_llm_reset, reset_llm_analysis
+
+    settings, factory, _ = _llm_setup()
+    with factory() as session:
+        prev = preview_llm_reset(session)
+        to_remove = prev["unconfirmed_llm_tasks"] + (prev["confirmed_llm_tasks"] if all_llm else 0)
+        to_keep = prev["manual_tasks"] + (0 if all_llm else prev["confirmed_llm_tasks"])
+        typer.echo(
+            f"Сброс разбора нейронки:\n"
+            f"  - сохранится задач (ручные + подтверждённые): {to_keep}\n"
+            f"  - удалится неподтверждённых задач нейронки: {to_remove}\n"
+            f"  - сбросится постов: {prev['analyzed_items']}, записей пар: {prev['analyzed_recordings']}, "
+            f"документов: {prev['analyzed_documents']}"
+        )
+        if not yes and not typer.confirm("Выполнить сброс? (посты, файлы и расшифровки не удаляются)"):
+            raise typer.Abort()
+        stats = reset_llm_analysis(
+            session,
+            settings,
+            force_all_llm=all_llm,
+            clear_cache=not keep_cache,
+            make_backup=not no_backup,
+        )
+        session.commit()
+    if stats.backup_path:
+        typer.echo(f"Резервная копия БД: {stats.backup_path}")
+    typer.echo(
+        f"Готово: удалено задач {stats.deleted_tasks}, сохранено (ручных {stats.kept_manual_tasks}, "
+        f"подтверждённых {stats.kept_confirmed_tasks}); очищено постов {stats.reset_items}, "
+        f"пар {stats.reset_recordings}, вызовов кэша {stats.deleted_llm_runs}"
+    )
+
+
 @llm_app.command("cost")
 def llm_cost() -> None:
     """Сколько токенов ушло на нейронку и примерно рублей (цены LLM_PRICE_* в .env)."""
@@ -880,7 +960,13 @@ def llm_cost() -> None:
     if not u["tasks"]:
         typer.echo("Нейронку ещё не вызывали")
         return
-    names = {"post": "посты", "transcript": "пары", "recording_summary": "конспекты"}
+    names = {
+        "post": "посты",
+        "transcript": "пары",
+        "document": "документы",
+        "consolidate": "консолидация",
+        "recording_summary": "конспекты",
+    }
     for task, t in u["tasks"].items():
         typer.echo(f"{names.get(task, task)}: вызовов {t['calls']}, вход {t['prompt']:,} (из кэша {t['cached']:,}), "
                    f"ответ {t['completion']:,} токенов, ошибок {t['errors']}, ≈{t['rub']} ₽".replace(",", " "))
