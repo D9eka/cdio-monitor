@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   api,
   type AgentProvider,
@@ -16,12 +16,14 @@ export function AgentModal({
   providers,
   onClose,
   onRefreshAll,
+  onRefreshProviders,
   onOpenFile,
 }: {
   kind: ModalKind;
   providers: AgentProvider[];
   onClose: () => void;
   onRefreshAll: () => void;
+  onRefreshProviders?: () => void;
   onOpenFile: (scope: string, path: string) => void;
 }) {
   if (!kind) return null;
@@ -42,6 +44,7 @@ export function AgentModal({
         {kind === "wiki" && (
           <WikiPanel
             providers={providers}
+            onRefreshProviders={onRefreshProviders ?? onRefreshAll}
             onOpenFile={(p) => {
               onOpenFile("knowledge", p);
               onClose();
@@ -56,17 +59,73 @@ export function AgentModal({
   );
 }
 
+/** Самостоятельное окно настройки моделей — можно открывать со страниц /sources, /exam и др. */
+export function ModelsSettingsModal({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved?: () => void }) {
+  const [providers, setProviders] = useState<AgentProvider[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const reload = () => {
+    setLoading(true);
+    api
+      .agentProviders(true)
+      .then(setProviders)
+      .catch(() => undefined)
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    if (open) reload();
+  }, [open]);
+
+  if (!open) return null;
+  return (
+    <div className="dialog-backdrop" onClick={onClose}>
+      <div className="dialog dialog-wide" role="dialog" onClick={(e) => e.stopPropagation()}>
+        <div className="section-head" style={{ marginTop: 0 }}>
+          <h3>Настройка моделей (Чат и обработка данных)</h3>
+          <button type="button" className="chat-icon-btn" onClick={onClose}>
+            ✕
+          </button>
+        </div>
+        {loading && providers.length === 0 ? (
+          <p className="muted small">Ищу локальные и облачные модели…</p>
+        ) : (
+          <ProvidersPanel
+            providers={providers}
+            onSaved={() => {
+              reload();
+              onSaved?.();
+            }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+const WIKI_MODEL_STORAGE_KEY = "monitor.wiki_model";
+
 function WikiPanel({
   providers,
+  onRefreshProviders,
   onOpenFile,
 }: {
   providers: AgentProvider[];
+  onRefreshProviders: () => void;
   onOpenFile: (path: string) => void;
 }) {
   const [data, setData] = useState<DigestOverview | null>(null);
   const [emb, setEmb] = useState<EmbeddingOverview | null>(null);
   const [embModel, setEmbModel] = useState("");
+  const [rememberedKey, setRememberedKey] = useState<string>(() => {
+    try {
+      return localStorage.getItem(WIKI_MODEL_STORAGE_KEY) || "";
+    } catch {
+      return "";
+    }
+  });
   const [selected, setSelected] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = () => {
@@ -94,11 +153,33 @@ function WikiPanel({
   }
 
   useEffect(() => {
-    if (!selected && modelChoices.length) {
-      const pro = modelChoices.find((x) => x.model === "deepseek-v4-pro") ?? modelChoices[0];
-      setSelected(pro.key);
+    // Выставляем только последний запомненный выбор; если его нет среди доступных моделей — «не выбрано»
+    if (rememberedKey && modelChoices.some((x) => x.key === rememberedKey)) {
+      setSelected(rememberedKey);
+    } else if (selected && !modelChoices.some((x) => x.key === selected)) {
+      setSelected("");
+    } else if (!rememberedKey) {
+      setSelected("");
     }
-  }, [providers.length]);
+  }, [providers, rememberedKey]);
+
+  const onSelectModel = (val: string) => {
+    setSelected(val);
+    setRememberedKey(val);
+    try {
+      if (val) localStorage.setItem(WIKI_MODEL_STORAGE_KEY, val);
+      else localStorage.removeItem(WIKI_MODEL_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const hasLocalOnline = providers.some((p) => p.is_local && p.online && p.models.length > 0);
+  const refreshModels = () => {
+    setRefreshing(true);
+    onRefreshProviders();
+    setTimeout(() => setRefreshing(false), 600);
+  };
 
   const start = async (courseKey?: string, force = false) => {
     setError(null);
@@ -127,17 +208,26 @@ function WikiPanel({
         обзоры курсов, конспекты с таймкодами, глоссарии и таблицу расхождений терминов.
       </p>
       <div className="inline-form" style={{ flexWrap: "wrap" }}>
-        <select value={selected} onChange={(e) => setSelected(e.target.value)}>
+        <select value={selected} onChange={(e) => onSelectModel(e.target.value)}>
+          <option value="">— не выбрано —</option>
           {modelChoices.map((c) => (
             <option key={c.key} value={c.key}>
               {c.label}
             </option>
           ))}
         </select>
-        <button type="button" className="primary" disabled={job.running} onClick={() => start(undefined, false)}>
+        <button
+          type="button"
+          onClick={refreshModels}
+          disabled={refreshing}
+          title="Перепроверить запущенные локальные модели (NightRig, LM Studio, Ollama)"
+        >
+          {refreshing ? "…" : "↻"}
+        </button>
+        <button type="button" className="primary" disabled={job.running || !selected} onClick={() => start(undefined, false)}>
           {job.running ? `Перевариваю… ${pct}%` : "Переварить новое"}
         </button>
-        <button type="button" disabled={job.running} onClick={() => start(undefined, true)}>
+        <button type="button" disabled={job.running || !selected} onClick={() => start(undefined, true)}>
           Пересобрать всё
         </button>
         {data.conflicts_ready && (
@@ -156,6 +246,16 @@ function WikiPanel({
         </div>
       )}
       {job.error && <p className="error small">{job.error}</p>}
+      {!hasLocalOnline && (
+        <p className="muted small" style={{ margin: 0 }}>
+          Локальная LLM не обнаружена: проверьте NightRig (:8787), LM Studio (:1234) или Ollama (:11434) и нажмите ↻.
+        </p>
+      )}
+      {!selected && rememberedKey && (
+        <p className="muted small" style={{ margin: 0 }}>
+          Последняя выбранная модель <code>{rememberedKey}</code> сейчас недоступна — выставлено «не выбрано».
+        </p>
+      )}
       {error && <p className="error small">{error}</p>}
 
       <table>
@@ -252,7 +352,16 @@ function WikiPanel({
   );
 }
 
-function ProvidersPanel({ providers, onSaved }: { providers: AgentProvider[]; onSaved: () => void }) {
+export function ProvidersPanel({ providers, onSaved }: { providers: AgentProvider[]; onSaved: () => void }) {
+  const [savedChatKey, setSavedChatKey] = useState("");
+  const [savedProcKey, setSavedProcKey] = useState("");
+  const [chatKey, setChatKey] = useState("");
+  const [procKey, setProcKey] = useState("");
+  const [hiddenIds, setHiddenIds] = useState<string[]>([]);
+  const [savingPrefs, setSavingPrefs] = useState(false);
+  const [prefsSavedMsg, setPrefsSavedMsg] = useState<string | null>(null);
+  const [prefsErr, setPrefsErr] = useState<string | null>(null);
+
   const [customs, setCustoms] = useState<CustomProviderInput[]>(() =>
     providers
       .filter((p) => !p.builtin)
@@ -271,6 +380,121 @@ function ProvidersPanel({ providers, onSaved }: { providers: AgentProvider[]; on
   const [newKey, setNewKey] = useState("");
   const [newModel, setNewModel] = useState("");
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setCustoms(
+      providers
+        .filter((p) => !p.builtin)
+        .map((p) => ({
+          id: p.id,
+          name: p.name,
+          base_url: p.base_url,
+          default_model: p.default_model,
+          supports_tools: p.supports_tools,
+          enabled: p.enabled,
+        })),
+    );
+  }, [providers]);
+
+  useEffect(() => {
+    api
+      .agentModelPrefs(false)
+      .then((p) => {
+        const sChat = p.saved.chat.provider_id && p.saved.chat.model ? `${p.saved.chat.provider_id}::${p.saved.chat.model}` : "";
+        const sProc =
+          p.saved.processing.provider_id && p.saved.processing.model
+            ? `${p.saved.processing.provider_id}::${p.saved.processing.model}`
+            : "";
+        setSavedChatKey(sChat);
+        setSavedProcKey(sProc);
+      })
+      .catch(() => undefined);
+    api
+      .hiddenAgentProviders()
+      .then((r) => setHiddenIds(r.hidden || []))
+      .catch(() => undefined);
+  }, [providers]);
+
+  const choices = useMemo(() => {
+    const out: {
+      key: string;
+      providerId: string;
+      providerName: string;
+      model: string;
+      isLocal: boolean;
+      online: boolean;
+      tools: boolean;
+      label: string;
+    }[] = [];
+    for (const p of providers) {
+      const models = p.models.length ? p.models : p.default_model ? [p.default_model] : [];
+      for (const m of models) {
+        const tools = p.model_tools && m in p.model_tools ? p.model_tools[m] : p.supports_tools;
+        out.push({
+          key: `${p.id}::${m}`,
+          providerId: p.id,
+          providerName: p.name,
+          model: m,
+          isLocal: Boolean(p.is_local),
+          online: Boolean(p.online),
+          tools,
+          label: `${p.online ? "● " : "○ "}${p.name} · ${m}${tools ? "" : " (авто-RAG)"}`,
+        });
+      }
+    }
+    return out;
+  }, [providers]);
+
+  const localChoices = useMemo(() => choices.filter((c) => c.isLocal), [choices]);
+  const cloudChoices = useMemo(() => choices.filter((c) => !c.isLocal), [choices]);
+
+  useEffect(() => {
+    setChatKey(savedChatKey && choices.some((c) => c.key === savedChatKey) ? savedChatKey : "");
+  }, [savedChatKey, choices]);
+
+  useEffect(() => {
+    setProcKey(savedProcKey && choices.some((c) => c.key === savedProcKey) ? savedProcKey : "");
+  }, [savedProcKey, choices]);
+
+  const selectedChat = choices.find((c) => c.key === chatKey) ?? null;
+  const selectedProc = choices.find((c) => c.key === procKey) ?? null;
+  const chatIsCloud = selectedChat ? !selectedChat.isLocal : false;
+  const procIsCloud = selectedProc ? !selectedProc.isLocal : false;
+  const anyCloudSelected = chatIsCloud || procIsCloud;
+
+  const parseKey = (k: string) => {
+    const idx = k.indexOf("::");
+    if (idx < 0) return { provider_id: null, model: null };
+    return { provider_id: k.slice(0, idx), model: k.slice(idx + 2) };
+  };
+
+  const savePrefs = async (nextChatKey = chatKey, nextProcKey = procKey) => {
+    setSavingPrefs(true);
+    setPrefsSavedMsg(null);
+    setPrefsErr(null);
+    try {
+      const updated = await api.saveAgentModelPrefs({
+        chat: nextChatKey ? parseKey(nextChatKey) : { provider_id: null, model: null },
+        processing: nextProcKey ? parseKey(nextProcKey) : { provider_id: null, model: null },
+      });
+      setSavedChatKey(
+        updated.saved.chat.provider_id && updated.saved.chat.model
+          ? `${updated.saved.chat.provider_id}::${updated.saved.chat.model}`
+          : "",
+      );
+      setSavedProcKey(
+        updated.saved.processing.provider_id && updated.saved.processing.model
+          ? `${updated.saved.processing.provider_id}::${updated.saved.processing.model}`
+          : "",
+      );
+      setPrefsSavedMsg("Сохранено и применено");
+      onSaved();
+    } catch (e) {
+      setPrefsErr((e as Error).message);
+    } finally {
+      setSavingPrefs(false);
+    }
+  };
 
   const addCustom = async () => {
     if (!newId.trim() || !newUrl.trim()) return;
@@ -301,57 +525,285 @@ function ProvidersPanel({ providers, onSaved }: { providers: AgentProvider[]; on
     }
   };
 
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <table>
-        <thead>
-          <tr>
-            <th>Провайдер</th>
-            <th>Статус</th>
-            <th>Адрес</th>
-            <th>Модели</th>
-          </tr>
-        </thead>
-        <tbody>
-          {providers.map((p) => (
-            <tr key={p.id}>
-              <td>
-                <strong>{p.name}</strong>
-              </td>
-              <td className={p.online ? "st-ok" : "muted"}>{p.online ? "онлайн" : "офлайн"}</td>
-              <td className="small muted">{p.base_url}</td>
-              <td className="small">{p.models.join(", ") || "—"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+  const removeProvider = async (id: string) => {
+    setSaving(true);
+    setPrefsErr(null);
+    try {
+      const res = await api.deleteAgentProvider(id);
+      setHiddenIds(res.hidden || []);
+      if (chatKey.startsWith(`${id}::`)) setChatKey("");
+      if (procKey.startsWith(`${id}::`)) setProcKey("");
+      setPrefsSavedMsg(res.mode === "hidden" ? "Провайдер скрыт" : "Провайдер удалён");
+      onSaved();
+    } catch (e) {
+      setPrefsErr((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
 
-      <h4>Добавить OpenAI-совместимый провайдер (vLLM / OpenRouter / llama.cpp / другой локальный)</h4>
-      <div className="pair-form">
-        <label>
-          ID
-          <input placeholder="openrouter" value={newId} onChange={(e) => setNewId(e.target.value)} />
-        </label>
-        <label>
-          Название
-          <input placeholder="OpenRouter" value={newName} onChange={(e) => setNewName(e.target.value)} />
-        </label>
-        <label>
-          Base URL
-          <input placeholder="http://127.0.0.1:8080/v1" value={newUrl} onChange={(e) => setNewUrl(e.target.value)} />
-        </label>
-        <label>
-          Модель (если нет /models)
-          <input placeholder="qwen2.5-14b" value={newModel} onChange={(e) => setNewModel(e.target.value)} />
-        </label>
-        <label>
-          API Key (необязательно)
-          <input type="password" value={newKey} onChange={(e) => setNewKey(e.target.value)} />
-        </label>
-        <button type="button" className="primary" disabled={saving} onClick={addCustom}>
-          Добавить
-        </button>
+  const restoreProvider = async (id: string) => {
+    setSaving(true);
+    setPrefsErr(null);
+    try {
+      const res = await api.restoreAgentProvider(id);
+      setHiddenIds(res.hidden || []);
+      setPrefsSavedMsg("Провайдер возвращён");
+      onSaved();
+    } catch (e) {
+      setPrefsErr((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const renderOptions = () => (
+    <>
+      <option value="">— не выбрано —</option>
+      {localChoices.length > 0 && (
+        <optgroup label="🏠 Локальные (приватно, данные не уходят наружу)">
+          {localChoices.map((c) => (
+            <option key={c.key} value={c.key}>
+              {c.label}
+            </option>
+          ))}
+        </optgroup>
+      )}
+      {cloudChoices.length > 0 && (
+        <optgroup label="☁ Онлайн / облачные (внешний API — осторожно с приватностью)">
+          {cloudChoices.map((c) => (
+            <option key={c.key} value={c.key}>
+              {c.label}
+            </option>
+          ))}
+        </optgroup>
+      )}
+    </>
+  );
+
+  return (
+    <div className="models-modal-body">
+      {/* Блок 1: Выбор текущих моделей для чата и для обработки данных */}
+      <div className="models-role-grid">
+        <div className={`models-role-card ${selectedChat ? (chatIsCloud ? "models-role-cloud" : "models-role-local") : ""}`}>
+          <div className="models-role-head">
+            <strong>💬 Текущая модель для чата</strong>
+            {selectedChat ? (
+              <span className={`badge ${chatIsCloud ? "badge-cloud" : "badge-local"}`}>
+                {chatIsCloud ? "☁ Онлайн API" : "🏠 Локально"}
+              </span>
+            ) : (
+              <span className="badge">не выбрано</span>
+            )}
+          </div>
+          <p className="muted small">
+            Используется по умолчанию в чате с наставником, тренажёре к экзамену и проверке черновиков ДЗ.
+          </p>
+          <select
+            className="models-select"
+            value={chatKey}
+            disabled={savingPrefs}
+            onChange={(e) => {
+              const next = e.target.value;
+              setChatKey(next);
+              void savePrefs(next, procKey);
+            }}
+          >
+            {renderOptions()}
+          </select>
+          {!selectedChat && savedChatKey && (
+            <p className="muted small" style={{ margin: 0 }}>
+              Последняя сохранённая модель <code>{savedChatKey}</code> сейчас недоступна.
+            </p>
+          )}
+        </div>
+
+        <div className={`models-role-card ${selectedProc ? (procIsCloud ? "models-role-cloud" : "models-role-local") : ""}`}>
+          <div className="models-role-head">
+            <strong>⚙ Текущая модель для обработки данных</strong>
+            {selectedProc ? (
+              <span className={`badge ${procIsCloud ? "badge-cloud" : "badge-local"}`}>
+                {procIsCloud ? "☁ Онлайн API" : "🏠 Локально"}
+              </span>
+            ) : (
+              <span className="badge">не выбрано</span>
+            )}
+          </div>
+          <p className="muted small">
+            Разбирает новые посты из чатов/eLearn, ищет задания в расшифровках пар и строит краткие конспекты.
+          </p>
+          <select
+            className="models-select"
+            value={procKey}
+            disabled={savingPrefs}
+            onChange={(e) => {
+              const next = e.target.value;
+              setProcKey(next);
+              void savePrefs(chatKey, next);
+            }}
+          >
+            {renderOptions()}
+          </select>
+          {!selectedProc && savedProcKey && (
+            <p className="muted small" style={{ margin: 0 }}>
+              Последняя сохранённая модель <code>{savedProcKey}</code> сейчас недоступна.
+            </p>
+          )}
+        </div>
       </div>
+
+      {/* Дисклеймер о рисках приватности при выборе онлайн-модели */}
+      {anyCloudSelected ? (
+        <div className="models-privacy-warn" role="alert">
+          <div className="models-privacy-title">⚠ Осторожно: выбрана внешняя онлайн-модель (облачный API)</div>
+          <p>
+            При использовании облачной модели тексты учебных чатов, расшифровки лекций преподавателей, файлы курсов и ваши
+            черновики отправляются на сторонние серверы и расходуют баланс внешнего API.
+            {localChoices.length > 0
+              ? " Для полной приватности переключитесь на локальную модель в списке выше."
+              : " Чтобы данные не покидали компьютер, запустите локальную модель и обновите список."}
+          </p>
+        </div>
+      ) : selectedChat || selectedProc ? (
+        <div className="models-privacy-safe">
+          <strong>🏠 Полностью локальный режим:</strong> выбранные модели работают на вашем компьютере — учебные материалы
+          и переписки не передаются на сторонние серверы.
+        </div>
+      ) : (
+        <p className="muted small" style={{ margin: 0 }}>
+          Модели не выбраны — выберите локальный или облачный вариант выше (применится сразу).
+        </p>
+      )}
+
+      <div className="models-save-bar">
+        <button type="button" onClick={onSaved}>
+          ↻ Обновить список моделей
+        </button>
+        {savingPrefs && <span className="muted small">Сохраняю…</span>}
+        {!savingPrefs && prefsSavedMsg && <span className="st-ok small">✓ {prefsSavedMsg}</span>}
+        {prefsErr && <span className="error small">{prefsErr}</span>}
+      </div>
+
+      {/* Блок 2: Карточки подключённых провайдеров */}
+      <div className="models-section-head">
+        <h4>Подключённые провайдеры ({providers.length})</h4>
+        <span className="muted small">Клик по модели сразу назначает её без подтверждения</span>
+      </div>
+      <div className="provider-cards">
+        {providers.map((p) => (
+          <div key={p.id} className="provider-card">
+            <div className="provider-card-head">
+              <div className="provider-card-title">
+                <strong>{p.name}</strong>
+                <span className={`badge ${p.is_local ? "badge-local" : "badge-cloud"}`}>
+                  {p.is_local ? "🏠 локальный" : "☁ онлайн"}
+                </span>
+                <span className={`small ${p.online ? "st-ok" : "muted"}`}>
+                  {p.online ? "● онлайн" : `○ офлайн${p.error ? ` (${p.error})` : ""}`}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="link small error"
+                disabled={saving}
+                title={p.builtin ? "Скрыть встроенный провайдер (можно вернуть ниже)" : "Удалить провайдер"}
+                onClick={() => void removeProvider(p.id)}
+              >
+                удалить
+              </button>
+            </div>
+            <div className="muted small provider-url">{p.base_url}</div>
+            {p.models.length > 0 ? (
+              <div className="provider-models-chips">
+                {p.models.map((m) => {
+                  const key = `${p.id}::${m}`;
+                  const isChat = key === chatKey;
+                  const isProc = key === procKey;
+                  return (
+                    <div key={m} className={`provider-model-chip ${isChat || isProc ? "active" : ""}`}>
+                      <span>{m}</span>
+                      <button
+                        type="button"
+                        className={`chip-assign ${isChat ? "on" : ""}`}
+                        title="Назначить моделью для чата"
+                        disabled={savingPrefs}
+                        onClick={() => {
+                          setChatKey(key);
+                          void savePrefs(key, procKey);
+                        }}
+                      >
+                        Чат
+                      </button>
+                      <button
+                        type="button"
+                        className={`chip-assign ${isProc ? "on" : ""}`}
+                        title="Назначить моделью для обработки данных"
+                        disabled={savingPrefs}
+                        onClick={() => {
+                          setProcKey(key);
+                          void savePrefs(chatKey, key);
+                        }}
+                      >
+                        Обработка
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="muted small">Моделей не обнаружено — запустите сервер или загрузите модель.</div>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {hiddenIds.length > 0 && (
+        <details className="provider-add-details">
+          <summary>Скрытые встроенные провайдеры ({hiddenIds.length})</summary>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
+            {hiddenIds.map((hid) => (
+              <div key={hid} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <code className="small">{hid}</code>
+                <button type="button" className="link small" disabled={saving} onClick={() => void restoreProvider(hid)}>
+                  Вернуть
+                </button>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+
+      {/* Блок 3: Добавление своего OpenAI-совместимого провайдера (свёрнуто по умолчанию) */}
+      <details className="provider-add-details">
+        <summary>＋ Добавить OpenAI-совместимый провайдер (vLLM / OpenRouter / llama.cpp / другой локальный)</summary>
+        <div className="provider-add-grid">
+          <label>
+            <span>ID (латиница)</span>
+            <input placeholder="openrouter" value={newId} onChange={(e) => setNewId(e.target.value)} />
+          </label>
+          <label>
+            <span>Название</span>
+            <input placeholder="OpenRouter" value={newName} onChange={(e) => setNewName(e.target.value)} />
+          </label>
+          <label>
+            <span>Base URL</span>
+            <input placeholder="http://127.0.0.1:8080/v1" value={newUrl} onChange={(e) => setNewUrl(e.target.value)} />
+          </label>
+          <label>
+            <span>Модель по умолчанию (если нет /models)</span>
+            <input placeholder="qwen3-8b" value={newModel} onChange={(e) => setNewModel(e.target.value)} />
+          </label>
+          <label>
+            <span>API Key (необязательно для локалки)</span>
+            <input type="password" value={newKey} onChange={(e) => setNewKey(e.target.value)} />
+          </label>
+          <div className="provider-add-btn-wrap">
+            <button type="button" className="primary" disabled={saving || !newId.trim() || !newUrl.trim()} onClick={addCustom}>
+              {saving ? "Добавляю…" : "Добавить провайдер"}
+            </button>
+          </div>
+        </div>
+      </details>
     </div>
   );
 }

@@ -20,7 +20,7 @@ from monitor.agent import mcp as mcp_mod
 from monitor.agent import providers as prov_mod
 from monitor.agent import skills as skills_mod
 from monitor.agent import workspace as ws
-from monitor.agent.runner import run_agent_stream
+from monitor.agent.runner import delete_thread_tag, get_thread_tag, run_agent_stream
 from monitor.api.deps import Viewer, get_session, settings as get_settings, viewer
 from monitor.artifacts import recording_info
 from monitor.config import Settings
@@ -70,10 +70,17 @@ def _course_brief(session: Session, course_id: int | None) -> dict | None:
     return {"id": c.id, "key": c.key, "name": c.name, "short": c.short_name or c.name}
 
 
-def _thread_dict(session: Session, t: ChatThread, *, msg_count: int | None = None) -> dict[str, Any]:
+def _thread_dict(
+    session: Session,
+    t: ChatThread,
+    *,
+    msg_count: int | None = None,
+    cfg: Settings | None = None,
+) -> dict[str, Any]:
     return {
         "id": t.id,
         "title": t.title,
+        "tag": get_thread_tag(cfg, t.id) if cfg is not None else None,
         "course_id": t.course_id,
         "course": _course_brief(session, t.course_id),
         "provider_id": t.provider_id,
@@ -109,7 +116,11 @@ def _msg_dict(m: ChatMessage) -> dict[str, Any]:
 
 
 @router.get("/chat/threads")
-def list_threads(session: Session = Depends(get_session), v: Viewer = Depends(viewer)) -> list[dict]:
+def list_threads(
+    session: Session = Depends(get_session),
+    cfg: Settings = Depends(get_settings),
+    v: Viewer = Depends(viewer),
+) -> list[dict]:
     threads = list(
         session.scalars(
             select(ChatThread).where(ChatThread.user_id == v.user.id).order_by(ChatThread.updated_at.desc(), ChatThread.id.desc())
@@ -122,7 +133,7 @@ def list_threads(session: Session = Depends(get_session), v: Viewer = Depends(vi
             .group_by(ChatMessage.thread_id)
         ).all()
     )
-    return [_thread_dict(session, t, msg_count=counts.get(t.id, 0)) for t in threads]
+    return [_thread_dict(session, t, msg_count=counts.get(t.id, 0), cfg=cfg) for t in threads]
 
 
 class ThreadCreate(BaseModel):
@@ -135,7 +146,12 @@ class ThreadCreate(BaseModel):
 
 
 @router.post("/chat/threads")
-def create_thread(body: ThreadCreate, session: Session = Depends(get_session), v: Viewer = Depends(viewer)) -> dict:
+def create_thread(
+    body: ThreadCreate,
+    session: Session = Depends(get_session),
+    cfg: Settings = Depends(get_settings),
+    v: Viewer = Depends(viewer),
+) -> dict:
     if body.course_id is not None and session.get(Course, body.course_id) is None:
         raise HTTPException(400, "Курс не найден")
     t = ChatThread(
@@ -150,14 +166,19 @@ def create_thread(body: ThreadCreate, session: Session = Depends(get_session), v
     session.add(t)
     session.commit()
     session.refresh(t)
-    return _thread_dict(session, t, msg_count=0)
+    return _thread_dict(session, t, msg_count=0, cfg=cfg)
 
 
 @router.get("/chat/threads/{thread_id}")
-def get_thread(thread_id: int, session: Session = Depends(get_session), v: Viewer = Depends(viewer)) -> dict:
+def get_thread(
+    thread_id: int,
+    session: Session = Depends(get_session),
+    cfg: Settings = Depends(get_settings),
+    v: Viewer = Depends(viewer),
+) -> dict:
     t = _own_thread(session, v, thread_id)
     msgs = list(session.scalars(select(ChatMessage).where(ChatMessage.thread_id == t.id).order_by(ChatMessage.id)))
-    return {**_thread_dict(session, t, msg_count=len(msgs)), "messages": [_msg_dict(m) for m in msgs]}
+    return {**_thread_dict(session, t, msg_count=len(msgs), cfg=cfg), "messages": [_msg_dict(m) for m in msgs]}
 
 
 class ThreadPatch(BaseModel):
@@ -172,7 +193,13 @@ class ThreadPatch(BaseModel):
 
 
 @router.patch("/chat/threads/{thread_id}")
-def patch_thread(thread_id: int, body: ThreadPatch, session: Session = Depends(get_session), v: Viewer = Depends(viewer)) -> dict:
+def patch_thread(
+    thread_id: int,
+    body: ThreadPatch,
+    session: Session = Depends(get_session),
+    cfg: Settings = Depends(get_settings),
+    v: Viewer = Depends(viewer),
+) -> dict:
     t = _own_thread(session, v, thread_id)
     if body.title is not None and body.title.strip():
         t.title = body.title.strip()[:250]
@@ -194,14 +221,20 @@ def patch_thread(thread_id: int, body: ThreadPatch, session: Session = Depends(g
         t.pinned_context_json = body.pinned_context
     t.updated_at = datetime.now(UTC)
     session.commit()
-    return _thread_dict(session, t)
+    return _thread_dict(session, t, cfg=cfg)
 
 
 @router.delete("/chat/threads/{thread_id}")
-def delete_thread(thread_id: int, session: Session = Depends(get_session), v: Viewer = Depends(viewer)) -> dict:
+def delete_thread(
+    thread_id: int,
+    session: Session = Depends(get_session),
+    cfg: Settings = Depends(get_settings),
+    v: Viewer = Depends(viewer),
+) -> dict:
     t = _own_thread(session, v, thread_id)
     session.delete(t)
     session.commit()
+    delete_thread_tag(cfg, thread_id)
     return {"ok": True}
 
 
@@ -324,6 +357,78 @@ async def put_providers(
     prov_mod.save_custom_providers(cfg, body.providers)
     specs = await prov_mod.discover_providers(cfg, probe=True)
     return [s.public_dict() for s in specs]
+
+
+@router.get("/agent/providers/hidden")
+def get_hidden_providers(
+    cfg: Settings = Depends(get_settings),
+    _v: Viewer = Depends(viewer),
+) -> dict:
+    return {"hidden": prov_mod.load_hidden_providers(cfg)}
+
+
+@router.delete("/agent/providers/{provider_id:path}")
+async def delete_provider(
+    provider_id: str,
+    cfg: Settings = Depends(get_settings),
+    _v: Viewer = Depends(viewer),
+) -> dict:
+    mode = prov_mod.remove_provider(cfg, provider_id)
+    specs = await prov_mod.discover_providers(cfg, probe=True)
+    return {
+        "mode": mode,
+        "providers": [s.public_dict() for s in specs],
+        "hidden": prov_mod.load_hidden_providers(cfg),
+    }
+
+
+@router.post("/agent/providers/{provider_id:path}/restore")
+async def restore_provider(
+    provider_id: str,
+    cfg: Settings = Depends(get_settings),
+    _v: Viewer = Depends(viewer),
+) -> dict:
+    hidden = prov_mod.restore_hidden_provider(cfg, provider_id)
+    specs = await prov_mod.discover_providers(cfg, probe=True)
+    return {
+        "providers": [s.public_dict() for s in specs],
+        "hidden": hidden,
+    }
+
+
+class ModelSlotBody(BaseModel):
+    provider_id: str | None = None
+    model: str | None = None
+
+
+class ModelPrefsBody(BaseModel):
+    chat: ModelSlotBody | None = None
+    processing: ModelSlotBody | None = None
+
+
+@router.get("/agent/model-prefs")
+async def get_model_prefs(
+    probe: bool = Query(True),
+    cfg: Settings = Depends(get_settings),
+    _v: Viewer = Depends(viewer),
+) -> dict:
+    specs = await prov_mod.discover_providers(cfg, probe=probe)
+    return prov_mod.describe_model_prefs(cfg, specs)
+
+
+@router.put("/agent/model-prefs")
+async def put_model_prefs(
+    body: ModelPrefsBody,
+    cfg: Settings = Depends(get_settings),
+    _v: Viewer = Depends(viewer),
+) -> dict:
+    prov_mod.save_model_prefs(
+        cfg,
+        chat=body.chat.model_dump() if body.chat is not None else None,
+        processing=body.processing.model_dump() if body.processing is not None else None,
+    )
+    specs = await prov_mod.discover_providers(cfg, probe=True)
+    return prov_mod.describe_model_prefs(cfg, specs)
 
 
 # --- База знаний (Wiki) и переваривание ---

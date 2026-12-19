@@ -35,6 +35,204 @@ from monitor.models import Artifact, ChatMessage, ChatThread, Course, LlmRun, Ta
 from monitor.schedule import LOCAL_TZ
 
 HISTORY_LIMIT = 14
+KEEP_RECENT = 6
+LOCAL_TOKEN_BUDGET = 11500
+CLOUD_TOKEN_BUDGET = 32000
+THREAD_TAGS_FILE = "thread_tags.json"
+THREAD_SUMMARIES_FILE = "thread_summaries.json"
+
+_SEARCH_SKIP_RE = re.compile(
+    r"^(?:привет|здравствуй\w*|спасибо\w*|ок(?:ей)?|понял\w*|ясно|хорошо|ага|угу|да|нет|дальше|продолж\w*|ещ[её]|"
+    r"круто|класс|супер|отлично|хм+|ну\s+(?:реальный|да|нет|ладно|понятно|вот))",
+    re.I,
+)
+_SEARCH_INTENT_RE = re.compile(
+    r"(?:лекци|конспект|курс|задани|дз\b|домашк|срок|дедлайн|расписан|пар[ауые]|экзамен|зачет|зачёт|билет|слайд|"
+    r"документ|файл|pdf|pptx|docx|термин|определени|гост|bpmn|idef|uml|система|модел|требован|найди|поищи|что\s+такое|"
+    r"в\s+материал|на\s+паре|преподавател|пример\s+из|ссылк|источник|\?)",
+    re.I,
+)
+
+
+def _tags_path(settings: Settings) -> Path:
+    return settings.agent_dir / THREAD_TAGS_FILE
+
+
+def load_thread_tags(settings: Settings) -> dict[str, str]:
+    path = _tags_path(settings)
+    if not path.exists():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return {str(k): str(v) for k, v in raw.items() if v} if isinstance(raw, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def get_thread_tag(settings: Settings, thread_id: int) -> str | None:
+    return load_thread_tags(settings).get(str(thread_id))
+
+
+def set_thread_tag(settings: Settings, thread_id: int, tag: str) -> None:
+    clean = re.sub(r"\s+", " ", (tag or "").strip())[:24]
+    if not clean:
+        return
+    data = load_thread_tags(settings)
+    data[str(thread_id)] = clean
+    path = _tags_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def delete_thread_tag(settings: Settings, thread_id: int) -> None:
+    data = load_thread_tags(settings)
+    if str(thread_id) in data:
+        data.pop(str(thread_id), None)
+        path = _tags_path(settings)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _summaries_path(settings: Settings) -> Path:
+    return settings.agent_dir / THREAD_SUMMARIES_FILE
+
+
+def _load_thread_summary(settings: Settings, thread_id: int) -> dict[str, Any] | None:
+    path = _summaries_path(settings)
+    if not path.exists():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        item = raw.get(str(thread_id)) if isinstance(raw, dict) else None
+        return item if isinstance(item, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _save_thread_summary(settings: Settings, thread_id: int, upto_id: int, summary: str) -> None:
+    path = _summaries_path(settings)
+    raw: dict[str, Any] = {}
+    if path.exists():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                raw = loaded
+        except (OSError, ValueError):
+            raw = {}
+    raw[str(thread_id)] = {"upto_id": upto_id, "summary": summary[:1800]}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _estimate_msgs_tokens(messages: list[dict[str, Any]]) -> int:
+    total = 0
+    for m in messages:
+        total += len(str(m.get("content") or "")) // 3 + 6
+    return total
+
+
+def _fallback_summary(rows: list[ChatMessage]) -> str:
+    lines: list[str] = []
+    for m in rows[-12:]:
+        role = "Студент" if m.role == "user" else "Агент"
+        snippet = re.sub(r"\s+", " ", (m.content or "").strip())[:160]
+        if snippet:
+            lines.append(f"- {role}: {snippet}")
+    return "\n".join(lines)[:1400]
+
+
+async def _compact_history(
+    settings: Settings,
+    thread_id: int,
+    history_rows: list[ChatMessage],
+    system_prompt: str,
+    client: Any,
+    model: str,
+    *,
+    is_local: bool,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Сжимает старые сообщения диалога в кэшируемую сводку, когда история выходит за бюджет токенов."""
+    budget = LOCAL_TOKEN_BUDGET if is_local else CLOUD_TOKEN_BUDGET
+    raw_msgs = [{"role": m.role, "content": m.content} for m in history_rows]
+    est = len(system_prompt) // 3 + _estimate_msgs_tokens(raw_msgs)
+    if est <= budget and len(history_rows) <= HISTORY_LIMIT:
+        return raw_msgs, False
+    if len(history_rows) <= KEEP_RECENT:
+        return raw_msgs, False
+
+    older = history_rows[:-KEEP_RECENT]
+    recent = history_rows[-KEEP_RECENT:]
+    upto_id = older[-1].id
+    cached = _load_thread_summary(settings, thread_id)
+    summary_text = ""
+    if cached and cached.get("upto_id") == upto_id and cached.get("summary"):
+        summary_text = str(cached["summary"])
+    else:
+        transcript = "\n".join(
+            f"{'Студент' if m.role == 'user' else 'Агент'}: {re.sub(r'\\s+', ' ', (m.content or '').strip())[:320]}"
+            for m in older[-18:]
+        )
+        prev = f"Предыдущая сводка:\n{cached['summary']}\n\n" if cached and cached.get("summary") else ""
+        try:
+            resp = await client.chat.completions.create(
+                model=model,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": "Кратко сожми историю учебного диалога (до 6 маркированных строк по-русски): "
+                        "ключевые термины, задачи, решения и открытые вопросы. Без воды.",
+                    },
+                    {"role": "user", "content": f"{prev}Новые реплики:\n{transcript}"},
+                ],
+                max_tokens=260,
+                temperature=0.1,
+            )
+            summary_text = (resp.choices[0].message.content or "").strip()
+        except Exception:
+            summary_text = ""
+        if not summary_text:
+            summary_text = _fallback_summary(older)
+        _save_thread_summary(settings, thread_id, upto_id, summary_text)
+
+    compacted: list[dict[str, Any]] = [
+        {"role": "system", "content": f"<conversation_summary>\n{summary_text}\n</conversation_summary>"},
+        *[{"role": m.role, "content": m.content} for m in recent],
+    ]
+    while len(compacted) > 3 and len(system_prompt) // 3 + _estimate_msgs_tokens(compacted) > budget:
+        compacted.pop(1)
+    return compacted, True
+
+
+async def _generate_thread_title_and_tag(
+    client: Any,
+    model: str,
+    user_text: str,
+    assistant_text: str,
+) -> tuple[str | None, str | None]:
+    """Придумывает короткое название (3–5 слов) и 1-словный тег диалога после первого ответа."""
+    prompt = (
+        "Придумай короткое название (3–5 слов, без кавычек и точки в конце) и один тег-категорию "
+        "(одно слово из: ДЗ, Экзамен, Лекция, Теория, Код, План, Черновик, Общее) для учебного чата. "
+        'Ответь строго JSON: {"title": "...", "tag": "..."}\n\n'
+        f"Вопрос: {user_text[:400]}\nОтвет: {assistant_text[:500]}"
+    )
+    try:
+        resp = await client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=80,
+            temperature=0.2,
+        )
+        raw = (resp.choices[0].message.content or "").strip()
+        start, end = raw.find("{"), raw.rfind("}")
+        if start >= 0 and end > start:
+            parsed = json.loads(raw[start : end + 1])
+            title = re.sub(r"\s+", " ", str(parsed.get("title") or "").strip()).strip('"\'«».')[:80]
+            tag = re.sub(r"\s+", " ", str(parsed.get("tag") or "").strip()).strip('"\'«».')[:24]
+            return (title or None, tag or None)
+    except Exception:
+        return None, None
+    return None, None
 OVERVIEW_RE = re.compile(r"(оцен|материал|курс|обзор|качеств|полнот|темы|конспект|лекци|программ|сравн)", re.IGNORECASE)
 SCHEDULE_RE = re.compile(r"(расписан|пар[аыуе]|завтра|сегодня|недел|дедлайн|задач|сдат|срок|долг)", re.IGNORECASE)
 
@@ -93,6 +291,12 @@ def _build_system_prompt(
     parts = [
         f"Ты — учебный наставник и аналитик студента магистратуры (УрФУ, Системная инженерия). Сейчас: {now}.",
         "",
+        "АКАДЕМИЧЕСКИЙ РЕЖИМ НАСТАВНИКА (СТРОГОЕ И НЕОТКЛЮЧАЕМОЕ ПРАВИЛО СИСТЕМЫ):",
+        "- Ты помогаешь студенту УЧИТЬСЯ и разбираться в материалах, но НИКОГДА не делаешь учебную работу вместо него.",
+        "- СТРОГО ЗАПРЕЩЕНО: писать за студента готовые эссе, рефераты, разделы отчётов, готовые развёрнутые ответы на экзаменационные билеты «под копирку», готовый код для сдачи ДЗ/лабораторных и любые тексты «на сдачу»; также ЗАПРЕЩЕНО выставлять итоговые оценки в баллах.",
+        "- Если студент просит «напиши эссе / реши ДЗ / сделай отчёт / дай готовый ответ на билет за меня»: вежливо и прямо откажи (1–2 предложения), затем предложи: (1) 2–3 наводящих вопроса по методу Сократа, чтобы студент сформулировал тезис сам; (2) чек-лист требований преподавателя со ссылками `[S1]`, `[S2]` на таймкоды лекций и документы; (3) прислать собственный черновик на конструктивную проверку (В&В).",
+        "- РАЗРЕШЕНО И ПРИВЕТСТВУЕТСЯ: фактологический поиск по базе («где файл», «что задали», «когда дедлайн», «что сказал преподаватель на паре»), сравнение определений терминов между курсами с `[S1]`, объяснение сложного принципа с наводящим вопросом для самопроверки, аудит собственного черновика студента по критериям курса.",
+        "",
         "Стиль и правила:",
         "- Отвечай сразу по делу, живо, конкретно и критично. НИКОГДА не начинай с самопрезентации («Я — ИИ-ассистент Монитор…») и не перечисляй свои возможности списком с галочками.",
         "- Опирайся только на реальные данные из материалов и базы знаний, не выдумывай факты и даты. Ставь ссылки `[S1]`, `[S2]` рядом с фактами.",
@@ -148,6 +352,11 @@ def _build_system_prompt(
         sk = skills_mod.get_skill(settings, thread.skill_name)
         if sk:
             parts.append(f"\nАктивный навык «{sk.title}»:\n{sk.instructions}")
+
+    parts.append(
+        "\nФорматирование: для стрелок и простых символов в тексте используй Unicode (`→`, `⇒`, `≤`, `≥`, `≠`) "
+        "и НЕ оборачивай `$\\to$` в обратные кавычки. Настоящие математические формулы пиши через `$...$` или `$$...$$`."
+    )
 
     return "\n".join(parts)
 
@@ -231,8 +440,13 @@ def _prefetch_auto_rag(
         _run("list_tasks", "Задачи и дедлайны", {"status": "open", "limit": 15}, max_len=2000)
         _run("get_schedule", "Ближайшие пары", {}, max_len=2000)
 
-    # 4. Гибридный поиск по вопросу (FTS5 + локальные эмбеддинги)
-    _run("search_materials", f"Гибридный поиск: «{user_content[:40]}»", {"query": user_content, "limit": 6}, max_len=3200)
+    # 4. Гибридный поиск — только если вопрос похож на обращение к учебным материалам
+    q_text = re.sub(r"\s+", " ", user_content.strip())
+    need_search = bool(_SEARCH_INTENT_RE.search(q_text)) or (
+        len(q_text) >= 18 and not _SEARCH_SKIP_RE.match(q_text) and not (thread.pinned_context_json or [])
+    )
+    if need_search:
+        _run("search_materials", "поиск по материалам", {"query": q_text[:200], "limit": 5}, max_len=2400)
 
     return "\n\n".join(sections), steps
 
@@ -284,6 +498,7 @@ async def run_agent_stream(
             thread.course_id = course_id
 
         existing_count = len(thread.messages)
+        is_first_turn = existing_count == 0
         if existing_count == 0 or thread.title in ("Новый чат", ""):
             clean_title = re.sub(r"\s+", " ", user_content.strip())[:72]
             thread.title = clean_title or "Новый чат"
@@ -303,11 +518,10 @@ async def run_agent_stream(
                 select(ChatMessage)
                 .where(ChatMessage.thread_id == thread.id)
                 .order_by(ChatMessage.id.desc())
-                .limit(HISTORY_LIMIT)
+                .limit(60)
             )
         )
         history_rows.reverse()
-        dialog_history = [{"role": m.role, "content": m.content} for m in history_rows]
 
     # 2. Инициализируем провайдер LLM и определяем поддержку tools конкретной моделью
     try:
@@ -340,6 +554,13 @@ async def run_agent_stream(
         yield {"event": "tool_start", "data": {"name": st["name"], "label": st["label"]}}
         yield {"event": "tool_end", "data": st}
         tool_log.append(st)
+
+    from monitor.agent.providers import is_local_provider
+
+    is_local_model = is_local_provider(spec.kind, spec.base_url)
+    dialog_history, context_compacted = await _compact_history(
+        settings, thread_id, history_rows, system_prompt, client, resolved_model, is_local=is_local_model
+    )
 
     messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}, *dialog_history]
     if auto_rag_block and messages[-1]["role"] == "user":
@@ -569,4 +790,26 @@ async def run_agent_stream(
             "created_at": assistant_msg.created_at.isoformat(),
         }
 
-    yield {"event": "done", "data": {"message": msg_payload, "thread_title": thread_title}}
+    thread_tag = get_thread_tag(settings, thread_id)
+    if is_first_turn and final_content.strip():
+        gen_title, gen_tag = await _generate_thread_title_and_tag(client, resolved_model, user_content, final_content)
+        if gen_title:
+            with session_factory() as s_t:
+                tr = s_t.get(ChatThread, thread_id)
+                if tr is not None:
+                    tr.title = gen_title
+                    thread_title = gen_title
+                    s_t.commit()
+        if gen_tag:
+            set_thread_tag(settings, thread_id, gen_tag)
+            thread_tag = gen_tag
+
+    yield {
+        "event": "done",
+        "data": {
+            "message": msg_payload,
+            "thread_title": thread_title,
+            "thread_tag": thread_tag,
+            "context_compacted": context_compacted,
+        },
+    }

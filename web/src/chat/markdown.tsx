@@ -1,3 +1,5 @@
+import katex from "katex";
+import "katex/dist/katex.min.css";
 import { Fragment, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { ChatCitation } from "../api";
@@ -9,6 +11,7 @@ import { MermaidBlock } from "./MermaidBlock";
 
 type Block =
   | { kind: "code"; lang: string; text: string }
+  | { kind: "math"; text: string }
   | { kind: "heading"; level: number; text: string }
   | { kind: "ul"; items: string[] }
   | { kind: "ol"; items: string[] }
@@ -41,6 +44,34 @@ function parseBlocks(src: string): Block[] {
       }
       if (i < lines.length) i++;
       blocks.push({ kind: "code", lang, text: buf.join("\n") });
+      continue;
+    }
+
+    // Display math block ($$ ... $$ or \[ ... \])
+    const dmOpen = line.trim();
+    if (dmOpen.startsWith("$$") || dmOpen.startsWith("\\[")) {
+      const endTok = dmOpen.startsWith("$$") ? "$$" : "\\]";
+      const innerFirst = dmOpen.slice(2);
+      if (innerFirst.endsWith(endTok) && innerFirst.length >= 2) {
+        blocks.push({ kind: "math", text: innerFirst.slice(0, -2).trim() });
+        i++;
+        continue;
+      }
+      const buf: string[] = [];
+      if (innerFirst.trim()) buf.push(innerFirst);
+      i++;
+      while (i < lines.length) {
+        const cur = lines[i];
+        if (cur.trim().endsWith(endTok)) {
+          const tail = cur.trim().slice(0, -2).trim();
+          if (tail) buf.push(tail);
+          i++;
+          break;
+        }
+        buf.push(cur);
+        i++;
+      }
+      blocks.push({ kind: "math", text: buf.join("\n").trim() });
       continue;
     }
 
@@ -132,8 +163,42 @@ function parseBlocks(src: string): Block[] {
   return blocks;
 }
 
+const SIMPLE_LATEX_MAP: Record<string, string> = {
+  to: "→",
+  rightarrow: "→",
+  Rightarrow: "⇒",
+  implies: "⇒",
+  leftarrow: "←",
+  leftrightarrow: "↔",
+  le: "≤",
+  leq: "≤",
+  ge: "≥",
+  geq: "≥",
+  ne: "≠",
+  neq: "≠",
+  approx: "≈",
+  times: "×",
+  cdot: "·",
+  pm: "±",
+  in: "∈",
+  notin: "∉",
+  infty: "∞",
+};
+
+function normalizeInlineMathGlyphs(raw: string): string {
+  return raw.replace(/\$\\([A-Za-z]+)\$/g, (full, cmd: string) => SIMPLE_LATEX_MAP[cmd] ?? full);
+}
+
+function renderKatex(expr: string, displayMode: boolean): string {
+  try {
+    return katex.renderToString(expr, { displayMode, throwOnError: false, strict: false });
+  } catch {
+    return expr;
+  }
+}
+
 const INLINE_RE =
-  /(`[^`]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[([^\]]+)\]\(([^)\s]+)\)|\[(S\d+(?:\s*,\s*S\d+)*)\])/g;
+  /(`[^`]+`|\$\$[^$]+\$\$|\$(?!\s)[^$\n]+?(?<!\s)\$|\\\([^)]+\\\)|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[([^\]]+)\]\(([^)\s]+)\)|\[(S\d+(?:\s*,\s*S\d+)*)\])/g;
 
 function renderInline(text: string, citeMap: Map<string, ChatCitation>): ReactNode[] {
   const out: ReactNode[] = [];
@@ -146,7 +211,16 @@ function renderInline(text: string, citeMap: Map<string, ChatCitation>): ReactNo
     if (m.index > last) out.push(text.slice(last, m.index));
     const tok = m[0];
     if (tok.startsWith("`")) {
-      out.push(<code key={idx++}>{tok.slice(1, -1)}</code>);
+      out.push(<code key={idx++}>{normalizeInlineMathGlyphs(tok.slice(1, -1))}</code>);
+    } else if (tok.startsWith("$$") && tok.endsWith("$$")) {
+      const html = renderKatex(tok.slice(2, -2).trim(), false);
+      out.push(<span key={idx++} className="chat-math-inline" dangerouslySetInnerHTML={{ __html: html }} />);
+    } else if (tok.startsWith("$") && tok.endsWith("$")) {
+      const html = renderKatex(tok.slice(1, -1).trim(), false);
+      out.push(<span key={idx++} className="chat-math-inline" dangerouslySetInnerHTML={{ __html: html }} />);
+    } else if (tok.startsWith("\\(") && tok.endsWith("\\)")) {
+      const html = renderKatex(tok.slice(2, -2).trim(), false);
+      out.push(<span key={idx++} className="chat-math-inline" dangerouslySetInnerHTML={{ __html: html }} />);
     } else if (tok.startsWith("**")) {
       out.push(<strong key={idx++}>{renderInline(tok.slice(2, -2), citeMap)}</strong>);
     } else if (tok.startsWith("*")) {
@@ -240,6 +314,15 @@ export function MarkdownView({
           if (b.lang === "choice")
             return <ChoiceBlock key={i} raw={b.text} disabled={streaming} onSelect={onChoiceSelect} />;
           return <CodeBlock key={i} lang={b.lang} text={b.text} />;
+        }
+        if (b.kind === "math") {
+          return (
+            <div
+              key={i}
+              className="chat-math-block"
+              dangerouslySetInnerHTML={{ __html: renderKatex(b.text, true) }}
+            />
+          );
         }
         if (b.kind === "heading") {
           const Tag = (`h${Math.min(b.level + 1, 5)}` as unknown) as "h2" | "h3" | "h4" | "h5";

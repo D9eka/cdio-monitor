@@ -37,9 +37,64 @@ export const KIND_LABEL: Record<Analysis["kind"], string> = {
 
 export type TaskStatus = "open" | "maybe" | "done" | "dismissed";
 
+export type TaskSourceBadge = {
+  kind: string;
+  label: string;
+  title: string;
+  href: string | null;
+};
+
 export type TaskSourceRef =
-  | { kind: "post"; item_id: number; quote: string | null; where: string | null; author: string | null; at: string | null; url: string | null }
-  | { kind: "recording"; artifact_id: number; t: number | null; quote: string | null; where: string | null; at: string | null };
+  | {
+      kind: "post";
+      channel?: string;
+      badge?: string;
+      href?: string;
+      item_id: number;
+      quote: string | null;
+      where: string | null;
+      author: string | null;
+      at: string | null;
+      url: string | null;
+    }
+  | {
+      kind: "recording";
+      channel?: string;
+      badge?: string;
+      href?: string;
+      artifact_id: number;
+      t: number | null;
+      quote: string | null;
+      where: string | null;
+      at: string | null;
+    }
+  | {
+      kind: "document";
+      channel?: string;
+      file_type?: string;
+      badge?: string;
+      href?: string;
+      artifact_id: number;
+      page?: number | null;
+      slide?: number | null;
+      downloadable?: boolean;
+      via_item_id?: number | null;
+      quote: string | null;
+      where: string | null;
+      at: string | null;
+    }
+  | {
+      kind: "web";
+      channel?: string;
+      badge?: string;
+      href?: string;
+      artifact_id: number;
+      via_item_id?: number | null;
+      quote: string | null;
+      where: string | null;
+      at: string | null;
+      url?: string | null;
+    };
 
 // Кто вошёл и в какой группе (этап 12). public=false — сайт только для этого ПК, входа нет
 export type UserRef = { id: number; name: string; photo: string | null };
@@ -80,29 +135,47 @@ export type Task = {
   title: string;
   status: TaskStatus;
   confidence: number | null;
+  confirmed?: boolean;
   course: CourseRef | null;
   deadline: string | null;
   passed: boolean;
   deadline_text: string | null;
-  deadline_from: "elearn" | "llm" | "manual" | null;
+  deadline_from: "elearn" | "llm" | "manual" | "mine" | null;
   submit: string | null;
   edited: string[];
   origin: "llm" | "manual";
   steps_done: number;
   steps_total: number;
   created_at: string;
+  source_badges?: TaskSourceBadge[];
+  source_preview?: {
+    kind: string;
+    where: string | null;
+    author: string | null;
+    quote: string | null;
+  } | null;
   personal?: boolean; // своя задача участника, группа её не видит
   mine?: string[]; // поля, поправленные у себя (поверх общей задачи группы)
   group_status?: TaskStatus;
   sources_count?: number;
   source_at?: string | null; // когда задачу дали: дата поста или пары
-  first_source?: { kind: "post"; item_id: number } | { kind: "recording"; artifact_id: number; t: number | null } | null;
+  first_source?:
+    | { kind: "post"; item_id: number }
+    | { kind: "recording"; artifact_id: number; t: number | null }
+    | { kind: "document" | "web"; artifact_id: number }
+    | null;
 };
 
 export type TaskFull = Task & {
   description: string | null;
   steps: { id: number; text: string; done: boolean }[];
   sources: TaskSourceRef[];
+  official_deadline_source?: {
+    title: string;
+    where: string;
+    url: string | null;
+    due_at: string;
+  } | null;
 };
 
 export type ArtifactInfo = {
@@ -334,7 +407,94 @@ export type Access = {
 // Подпись источника записи
 export const SOURCE_TITLE: Record<string, string> = { telegram: "Telegram", elearn: "eLearn", vk: "ВК", lk: "ЛК УрФУ", yadisk: "Яндекс.Диск" };
 
+export type LlmJobState = {
+  status: "running" | "done" | "failed";
+  stage: "posts" | "documents" | "transcripts" | "consolidate" | "done" | "failed";
+  done: number;
+  total: number;
+  posts_done: number;
+  documents_done?: number;
+  transcripts_done: number;
+  tasks: number;
+  merged_dropped?: number;
+  assigned_courses?: number;
+  dismissed?: number;
+  failed: number;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+};
+
+export type LlmResetPreview = {
+  manual_tasks: number;
+  confirmed_llm_tasks: number;
+  kept_total: number;
+  unconfirmed_llm_tasks: number;
+  analyzed_items: number;
+  analyzed_recordings: number;
+  analyzed_documents: number;
+  cached_runs: number;
+};
+
+export type LlmResetResult = {
+  backup_path: string | null;
+  deleted_tasks: number;
+  kept_confirmed_tasks: number;
+  kept_manual_tasks: number;
+  reset_items: number;
+  reset_recordings: number;
+  reset_documents: number;
+  deleted_llm_events: number;
+  deleted_llm_runs: number;
+};
+
+export type LlmSummaryStatus = {
+  configured: boolean;
+  model: string | null;
+  provider_id?: string | null;
+  provider_name?: string | null;
+  is_local?: boolean;
+  last_checked_at: string | null;
+  last_status: string | null;
+  needs_run: boolean;
+  pending_posts: number;
+  pending_posts_meaningful: number;
+  pending_transcripts: number;
+  pending_documents?: number;
+  new_items_since: number;
+  new_artifacts_since: number;
+  processed_posts: number;
+  processed_transcripts: number;
+  processed_documents?: number;
+  reset_preview?: LlmResetPreview;
+  wiki_updated_at: string | null;
+  wiki_lectures_done: number;
+  wiki_lectures_total: number;
+  wiki_lectures_pending: number;
+  job: LlmJobState | null;
+};
+
+export type LinksJobState = {
+  status: "running" | "done" | "failed";
+  stage: string;
+  resolved: number;
+  failed: number;
+  skipped: number;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+};
+
+export type LinksPrompt = {
+  new_count: number;
+  failed_count: number;
+  auto_resolve_links: boolean;
+  job: LinksJobState | null;
+};
+
 export type SourcesStatus = {
+  llm_summary: LlmSummaryStatus;
+  links_prompt?: LinksPrompt;
   sources: SourceRow[];
   links: { kind: string; status: string; count: number }[];
   files: { origin: string; status: string; count: number }[];
@@ -396,7 +556,16 @@ export const api = {
   task: (id: number) => request<TaskFull>(`/api/tasks/${id}`),
   editTask: (
     id: number,
-    body: Partial<{ title: string; description: string; deadline: string; clear_deadline: boolean; status: TaskStatus; course_id: number; reset: string[] }>,
+    body: Partial<{
+      title: string;
+      description: string;
+      deadline: string;
+      clear_deadline: boolean;
+      status: TaskStatus;
+      course_id: number;
+      confirmed: boolean;
+      reset: string[];
+    }>,
   ) => patch<TaskFull>(`/api/tasks/${id}`, body),
   addTask: (body: { title: string; course_id?: number; deadline?: string; description?: string }) => post<TaskFull>("/api/tasks", body),
   addStep: (taskId: number, text: string) => post<TaskFull>(`/api/tasks/${taskId}/steps`, { text }),
@@ -480,6 +649,8 @@ export const api = {
   pair: (id: number) => request<Pair>(`/api/pairs/${id}`),
   setCourseStatus: (id: number, status: CourseStatus | null) =>
     post<{ status: CourseStatus }>(`/api/courses/${id}/status`, { status }),
+  mergeCourse: (id: number, target_id: number, status: "archive" | "ignore" = "ignore") =>
+    post<{ ok: boolean; status: CourseStatus; moved: Record<string, number> }>(`/api/courses/${id}/merge`, { target_id, status }),
   addDeadline: (body: { title: string; due_at: string; course_id?: number; url?: string }) =>
     post<{ id: number }>("/api/deadlines", body),
   digest: (before?: string, courseId?: number) =>
@@ -513,6 +684,13 @@ export const api = {
     request(`/api/access/vk_user/app`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ app_id }) }),
   finishVkUrl: (url: string) => post<{ ok: boolean; user_id?: number; scope?: string }>("/api/access/vk_user/finish", { url }),
   setVkToken: (token: string) => request(`/api/access/vk`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) }),
+  runLlmAnalyze: () => post<LlmJobState>("/api/llm/analyze"),
+  resolveLinks: (body?: { kinds?: string[]; retry_failed?: boolean; recheck?: boolean }) =>
+    post<LinksJobState>("/api/links/resolve", body ?? {}),
+  skipLinks: (body?: { statuses?: string[]; kinds?: string[] }) =>
+    post<{ skipped: number }>("/api/links/skip", body ?? {}),
+  resetLlmAnalyze: (body?: { force_all_llm?: boolean; clear_cache?: boolean; make_backup?: boolean }) =>
+    post<LlmResetResult>("/api/llm/reset", body ?? {}),
   post: (id: number) => request<Post>(`/api/items/${id}`),
   folder: (id: number) => request<Folder>(`/api/folders/${id}`),
   itemHistory: (id: number) => request<ItemHistory>(`/api/items/${id}/history`),
@@ -568,6 +746,27 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ providers }),
     }),
+  hiddenAgentProviders: () => request<{ hidden: string[] }>("/api/agent/providers/hidden"),
+  deleteAgentProvider: (providerId: string) =>
+    request<{ mode: "deleted" | "hidden"; providers: AgentProvider[]; hidden: string[] }>(
+      `/api/agent/providers/${encodeURIComponent(providerId)}`,
+      { method: "DELETE" },
+    ),
+  restoreAgentProvider: (providerId: string) =>
+    request<{ providers: AgentProvider[]; hidden: string[] }>(
+      `/api/agent/providers/${encodeURIComponent(providerId)}/restore`,
+      { method: "POST" },
+    ),
+  agentModelPrefs: (probe = true) => request<ModelPrefs>(`/api/agent/model-prefs?probe=${probe}`),
+  saveAgentModelPrefs: (body: {
+    chat?: { provider_id: string | null; model: string | null };
+    processing?: { provider_id: string | null; model: string | null };
+  }) =>
+    request<ModelPrefs>("/api/agent/model-prefs", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   agentDigest: () => request<DigestOverview>("/api/agent/digest"),
   startAgentDigest: (body: { course_key?: string | null; provider_id?: string | null; model?: string | null; force?: boolean }) =>
     post<DigestJob>("/api/agent/digest", body),
@@ -608,7 +807,41 @@ export const api = {
     ),
   agentContextPicker: (courseId?: number | null) =>
     request<ContextPickerData>(`/api/agent/context-picker${courseId ? `?course_id=${courseId}` : ""}`),
+
+  // --- База знаний, граф онтологии, детектор пробелов, аудит ДЗ и тренажёр экзамена ---
+  knowledgeOverview: () => request<KnowledgeOverview>("/api/knowledge/overview"),
+  knowledgeGraph: (opts?: { course?: string | null; conflictsOnly?: boolean }) => {
+    const q = new URLSearchParams();
+    if (opts?.course) q.set("course", opts.course);
+    if (opts?.conflictsOnly) q.set("conflicts_only", "true");
+    const qs = q.toString();
+    return request<OntologyGraph>(`/api/knowledge/graph${qs ? `?${qs}` : ""}`);
+  },
+  gaps: (recordingDays = 28, staleDays = 7) =>
+    request<GapsReport>(`/api/gaps?recording_days=${recordingDays}&stale_days=${staleDays}`),
+  auditTask: async (taskId: number, body: { file?: File | null; text?: string; provider_id?: string | null; model?: string | null }) => {
+    const form = new FormData();
+    if (body.file) form.append("file", body.file);
+    if (body.text) form.append("text", body.text);
+    if (body.provider_id) form.append("provider_id", body.provider_id);
+    if (body.model) form.append("model", body.model);
+    return request<HomeworkAuditReport>(`/api/tasks/${taskId}/audit`, { method: "POST", body: form });
+  },
+  examCourses: () => request<ExamCourse[]>("/api/exam/courses"),
+  examQuestions: (courseId: number) => request<ExamCourseBundle>(`/api/exam/questions?course_id=${courseId}`),
+  examProgress: (courseId: number) => request<ExamProgress>(`/api/exam/progress?course_id=${courseId}`),
+  examEvaluate: (body: {
+    course_id: number;
+    question: string;
+    topic: string;
+    question_id?: string;
+    answer: string;
+    provider_id?: string | null;
+    model?: string | null;
+  }) => post<ExamEvaluation>("/api/exam/evaluate", body),
 };
+
+export const obsidianVaultDownloadUrl = () => "/api/knowledge/obsidian.zip";
 
 function encodePath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
@@ -633,7 +866,7 @@ export async function streamChatMessage(
     onToolStart?: (ev: { name: string; label: string }) => void;
     onToolEnd?: (ev: ChatToolCall) => void;
     onArtifact?: (ev: ChatArtifactRef) => void;
-    onDone?: (ev: { message: ChatMessage; thread_title: string }) => void;
+    onDone?: (ev: { message: ChatMessage; thread_title: string; thread_tag?: string | null; context_compacted?: boolean }) => void;
     onError?: (detail: string) => void;
   },
   signal?: AbortSignal,
@@ -686,7 +919,10 @@ export async function streamChatMessage(
       else if (eventName === "tool_start") handlers.onToolStart?.(data as { name: string; label: string });
       else if (eventName === "tool_end") handlers.onToolEnd?.(data as ChatToolCall);
       else if (eventName === "artifact_updated") handlers.onArtifact?.(data as ChatArtifactRef);
-      else if (eventName === "done") handlers.onDone?.(data as { message: ChatMessage; thread_title: string });
+      else if (eventName === "done")
+        handlers.onDone?.(
+          data as { message: ChatMessage; thread_title: string; thread_tag?: string | null; context_compacted?: boolean },
+        );
       else if (eventName === "error") handlers.onError?.(String(data.detail ?? "Ошибка агента"));
     }
   }
@@ -713,6 +949,7 @@ export type ChatMessage = {
 export type ChatThread = {
   id: number;
   title: string;
+  tag?: string | null;
   course_id: number | null;
   course: CourseRef | null;
   provider_id: string | null;
@@ -740,8 +977,25 @@ export type AgentProvider = {
   models: string[];
   embedding_models?: string[];
   model_tools?: Record<string, boolean>;
+  is_local: boolean;
   online: boolean | null;
   error: string | null;
+};
+
+export type ModelSlot = {
+  provider_id: string | null;
+  model: string | null;
+  provider_name: string | null;
+  is_local: boolean;
+};
+
+export type ModelPrefs = {
+  chat: ModelSlot;
+  processing: ModelSlot;
+  saved: {
+    chat: { provider_id: string | null; model: string | null };
+    processing: { provider_id: string | null; model: string | null };
+  };
 };
 
 export type EmbedJob = {
@@ -927,4 +1181,233 @@ export type Folder = ArtifactInfo & {
   path: { id: number; title: string | null }[];
   folders: (ArtifactInfo & { count: number })[];
   files: ArtifactInfo[];
+};
+
+export type KnowledgeCourse = {
+  slug: string;
+  course_id: number | null;
+  name: string;
+  short: string;
+  teacher: string | null;
+  status: string;
+  overview: string;
+  topics: string[];
+  exam_notes: string[];
+  lectures_count: number;
+  terms_count: number;
+};
+
+export type KnowledgeTerm = {
+  term: string;
+  norm: string;
+  definition: string;
+  source: string | null;
+  course_slug: string;
+  course_id: number | null;
+  course_short: string;
+  course_name: string;
+  has_conflict: boolean;
+};
+
+export type KnowledgeConflict = {
+  term: string;
+  norm: string;
+  kind: string;
+  summary: string;
+  by_course: { course: string; definition: string }[];
+};
+
+export type KnowledgeOverview = {
+  courses: KnowledgeCourse[];
+  terms: KnowledgeTerm[];
+  conflicts: KnowledgeConflict[];
+  stats: {
+    courses: number;
+    active_courses: number;
+    lectures: number;
+    terms: number;
+    unique_terms: number;
+    conflicts: number;
+  };
+};
+
+export type OntologyNode = {
+  id: string;
+  kind: "course" | "conflict" | "term";
+  label: string;
+  full_name?: string;
+  course_slug?: string | null;
+  course_id?: number | null;
+  teacher?: string | null;
+  lectures_count?: number;
+  terms_count?: number;
+  conflict_kind?: string | null;
+  summary?: string | null;
+  courses?: string[];
+  definitions?: { course: string; course_slug: string | null; course_id: number | null; definition: string; source: string | null }[];
+};
+
+export type OntologyGraph = {
+  nodes: OntologyNode[];
+  edges: { source: string; target: string; kind: "conflict" | "defines" }[];
+  counts: { courses: number; terms: number; conflicts: number };
+};
+
+export type GapsReport = {
+  summary: {
+    incomplete_tasks: number;
+    missing_recordings: number;
+    unverified_tasks: number;
+    stale_sources: number;
+    total: number;
+  };
+  llm_pending?: {
+    needs_run: boolean;
+    pending_posts: number;
+    pending_posts_meaningful: number;
+    pending_transcripts: number;
+    last_checked_at: string | null;
+  };
+  incomplete_tasks: {
+    id: number;
+    title: string;
+    status: string;
+    course: { id: number; key: string | null; name: string; short: string } | null;
+    deadline: string | null;
+    reasons: string[];
+    severity: "high" | "medium";
+  }[];
+  missing_recordings: {
+    id: number;
+    title: string;
+    starts_at: string | null;
+    teacher: string | null;
+    location: string | null;
+    course: { id: number; key: string | null; name: string; short: string } | null;
+  }[];
+  unverified_tasks: {
+    id: number;
+    title: string;
+    course: { id: number; key: string | null; name: string; short: string } | null;
+    confidence: number | null;
+    deadline: string | null;
+  }[];
+  stale_sources: {
+    id: number;
+    type: string;
+    name: string;
+    status: string | null;
+    last_synced_at: string | null;
+    reason: string;
+  }[];
+};
+
+export type AuditCitation = {
+  id: string;
+  kind: string;
+  title: string;
+  url: string;
+  snippet: string;
+};
+
+export type HomeworkAuditReport = {
+  task_id: number;
+  task_title: string;
+  filename: string;
+  draft_chars: number;
+  provider: string;
+  model: string;
+  summary: string;
+  requirements: { criterion: string; status: "ok" | "partial" | "missing"; evidence: string; advice: string }[];
+  terminology_checks: { term: string; status: "ok" | "warning"; comment: string }[];
+  next_steps: string[];
+  citations: AuditCitation[];
+};
+
+export type ExamCourse = {
+  id: number;
+  key: string | null;
+  name: string;
+  short: string;
+  teacher: string | null;
+  questions_total: number;
+  ticket_questions: number;
+  answered_unique: number;
+  attempts_total: number;
+  avg_score: number;
+};
+
+export type ExamQuestion = {
+  id: string;
+  course_id: number;
+  topic: string;
+  kind: "ticket" | "form" | "wiki_topic" | "glossary" | "conflict";
+  question: string;
+  source_title: string;
+  artifact_id: number | null;
+};
+
+export type ExamAttempt = {
+  id: number;
+  question_id: string;
+  topic: string;
+  question: string;
+  answer: string;
+  score: number;
+  verdict: "strong" | "partial" | "weak";
+  feedback: {
+    summary?: string;
+    correct_points?: string[];
+    missing_points?: string[];
+    study_hint?: string;
+    model_answer?: string;
+    citations?: AuditCitation[];
+  };
+  provider: string | null;
+  model: string | null;
+  created_at: string;
+};
+
+export type ExamProgress = {
+  course_id: number;
+  course_short: string;
+  course_name: string;
+  questions_total: number;
+  answered_unique: number;
+  attempts_total: number;
+  avg_score: number;
+  best_by_question: Record<string, number>;
+  radar: {
+    type: "radar";
+    title: string;
+    max: number;
+    labels: string[];
+    values: number[];
+  };
+  recent_attempts: ExamAttempt[];
+};
+
+export type ExamCourseBundle = {
+  course: { id: number; name: string; short: string };
+  questions: ExamQuestion[];
+  progress: ExamProgress;
+};
+
+export type ExamEvaluation = {
+  id: number;
+  course_id: number;
+  question_id: string;
+  topic: string;
+  question: string;
+  score: number;
+  verdict: "strong" | "partial" | "weak";
+  provider: string;
+  model: string;
+  created_at: string;
+  summary: string;
+  correct_points: string[];
+  missing_points: string[];
+  study_hint?: string;
+  model_answer: string;
+  citations: AuditCitation[];
 };

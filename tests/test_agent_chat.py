@@ -267,3 +267,18 @@ def test_chat_api_crud_and_sse_tool_loop(env):
         app.dependency_overrides.clear()
         if hasattr(app.state, "chat_client_override"):
             delattr(app.state, "chat_client_override")
+
+
+def test_system_prompt_enforces_strict_mentor_mode(env):
+    from monitor.agent.runner import _build_system_prompt
+    from monitor.models import ChatThread
+
+    factory, settings, ids = env
+    with factory() as s:
+        t = ChatThread(user_id=ids["owner_id"], course_id=ids["course_id"], title="Тест наставника")
+        s.add(t)
+        s.flush()
+        prompt = _build_system_prompt(s, settings, t, has_tools=True)
+        assert "АКАДЕМИЧЕСКИЙ РЕЖИМ НАСТАВНИКА" in prompt
+        assert "СТРОГО ЗАПРЕЩЕНО" in prompt
+        assert "НИКОГДА не делаешь учебную работу вместо него" in prompt

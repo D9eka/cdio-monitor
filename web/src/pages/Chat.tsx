@@ -34,6 +34,7 @@ export default function ChatPage() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [courses, setCourses] = useState<CourseSummary[]>([]);
   const [providers, setProviders] = useState<AgentProvider[]>([]);
+  const [defaultChatModelKey, setDefaultChatModelKey] = useState<string>("");
   const [skills, setSkills] = useState<AgentSkill[]>([]);
 
   // Настройки текущего/нового чата
@@ -63,12 +64,23 @@ export default function ChatPage() {
   const [wikiStats, setWikiStats] = useState<{ lectures_done: number; lectures_total: number } | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const [stickToBottom, setStickToBottom] = useState(true);
+  const [contextCompacted, setContextCompacted] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const initHandledRef = useRef(false);
 
   const modelChoices = useMemo(() => {
-    const out: { key: string; label: string; providerId: string; model: string; online: boolean; tools: boolean }[] = [];
+    const out: {
+      key: string;
+      label: string;
+      providerId: string;
+      model: string;
+      online: boolean;
+      isLocal: boolean;
+      tools: boolean;
+    }[] = [];
     for (const p of providers) {
       for (const m of p.models) {
         const tools = p.model_tools && m in p.model_tools ? p.model_tools[m] : p.supports_tools;
@@ -78,6 +90,7 @@ export default function ChatPage() {
           providerId: p.id,
           model: m,
           online: Boolean(p.online),
+          isLocal: Boolean(p.is_local),
           tools,
         });
       }
@@ -85,9 +98,27 @@ export default function ChatPage() {
     return out;
   }, [providers]);
 
+  const localModelChoices = useMemo(() => modelChoices.filter((c) => c.isLocal), [modelChoices]);
+  const cloudModelChoices = useMemo(() => modelChoices.filter((c) => !c.isLocal), [modelChoices]);
+  const activeModelChoice = useMemo(() => modelChoices.find((c) => c.key === modelKey) ?? null, [modelChoices, modelKey]);
+
+  const refreshProviders = () => {
+    api.agentProviders(true).then(setProviders).catch(() => undefined);
+  };
+
   const refreshMeta = () => {
     api.courses().then(setCourses).catch(() => undefined);
-    api.agentProviders(true).then(setProviders).catch(() => undefined);
+    refreshProviders();
+    api
+      .agentModelPrefs(false)
+      .then((prefs) => {
+        if (prefs.chat.provider_id && prefs.chat.model) {
+          const k = `${prefs.chat.provider_id}::${prefs.chat.model}`;
+          setDefaultChatModelKey(k);
+          if (!activeId) setModelKey(k);
+        }
+      })
+      .catch(() => undefined);
     api.agentSkills(false).then(setSkills).catch(() => undefined);
     api.agentDigest().then((d) => setWikiStats({ lectures_done: d.lectures_done, lectures_total: d.lectures_total })).catch(() => undefined);
   };
@@ -97,15 +128,35 @@ export default function ChatPage() {
   useEffect(() => {
     refreshMeta();
     refreshThreads();
+    const onFocus = () => refreshProviders();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, []);
 
-  // Выбор модели по умолчанию (deepseek-v4-pro если доступен, иначе первый онлайн)
   useEffect(() => {
-    if (modelKey || !modelChoices.length) return;
-    const pro = modelChoices.find((m) => m.model === "deepseek-v4-pro" && m.online);
-    const firstOnline = modelChoices.find((m) => m.online) ?? modelChoices[0];
-    setModelKey((pro ?? firstOnline).key);
-  }, [modelChoices, modelKey]);
+    if (modal === "wiki" || modal === "providers") {
+      refreshProviders();
+    }
+  }, [modal]);
+
+  // Выбор последней запомненной модели (localStorage / model_prefs.chat). Если пропала — «не выбрано» (без авто-отката на DeepSeek)
+  useEffect(() => {
+    if (!modelChoices.length) return;
+    let last = "";
+    try {
+      last = localStorage.getItem("monitor.chat_last_model") || "";
+    } catch {
+      last = "";
+    }
+    const candidate = last || defaultChatModelKey;
+    if (!modelKey) {
+      if (candidate && modelChoices.some((m) => m.key === candidate)) {
+        setModelKey(candidate);
+      }
+    } else if (!modelChoices.some((m) => m.key === modelKey)) {
+      setModelKey("");
+    }
+  }, [modelChoices, modelKey, defaultChatModelKey]);
 
   // Загрузка сообщений при смене треда
   useEffect(() => {
@@ -127,10 +178,23 @@ export default function ChatPage() {
       .catch(() => undefined);
   }, [activeId]);
 
-  // Автоскролл вниз при новых сообщениях/токенах
+  // Умная автопромотка: следует вниз, только если пользователь сам не прокрутил вверх
   useEffect(() => {
+    if (!stickToBottom) return;
+    bottomRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
+  }, [messages.length, liveText, liveTools.length, stickToBottom]);
+
+  const handleChatScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setStickToBottom(distance <= 80);
+  };
+
+  const scrollToBottom = () => {
+    setStickToBottom(true);
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, liveText, liveTools.length]);
+  };
 
   // Обработка переходов с других страниц (/chat?course=1&recording=42&document=10&task=5&q=...&skill=...)
   useEffect(() => {
@@ -259,8 +323,13 @@ export default function ChatPage() {
             setLiveThinking("");
             setLiveTools([]);
             setLiveArtifacts([]);
+            setContextCompacted(Boolean(ev.context_compacted));
             setThreads((prev) =>
-              prev.map((t) => (t.id === tid ? { ...t, title: ev.thread_title, updated_at: new Date().toISOString() } : t)),
+              prev.map((t) =>
+                t.id === tid
+                  ? { ...t, title: ev.thread_title, tag: ev.thread_tag ?? t.tag, updated_at: new Date().toISOString() }
+                  : t,
+              ),
             );
           },
           onError: (detail) => setChatError(detail),
@@ -324,7 +393,11 @@ export default function ChatPage() {
   };
 
   const activeSkillObj = skills.find((s) => s.name === skillName) ?? null;
-  const visibleThreads = threads.filter((t) => !threadFilter.trim() || t.title.toLowerCase().includes(threadFilter.toLowerCase()));
+  const visibleThreads = threads.filter((t) => {
+    const q = threadFilter.trim().toLowerCase();
+    if (!q) return true;
+    return t.title.toLowerCase().includes(q) || (t.tag ?? "").toLowerCase().includes(q);
+  });
   const activeCourses = courses.filter((c) => c.status !== "ignore");
 
   return (
@@ -360,6 +433,7 @@ export default function ChatPage() {
                   {t.title}
                 </div>
                 <div className="chat-thread-meta">
+                  {t.tag && <span className="chat-thread-tag">{t.tag}</span>}
                   {t.course && <span className="tag">{t.course.short}</span>}
                   <span className="muted small">{dateTime(t.updated_at)}</span>
                 </div>
@@ -433,22 +507,63 @@ export default function ChatPage() {
               className="chat-pill-select"
               value={modelKey}
               onChange={(e) => {
-                setModelKey(e.target.value);
-                const found = modelChoices.find((x) => x.key === e.target.value);
+                const val = e.target.value;
+                setModelKey(val);
+                try {
+                  if (val) localStorage.setItem("monitor.chat_last_model", val);
+                  else localStorage.removeItem("monitor.chat_last_model");
+                } catch {
+                  // ignore storage errors
+                }
+                const found = modelChoices.find((x) => x.key === val);
                 if (activeId && found) {
                   api.patchChatThread(activeId, { provider_id: found.providerId, model: found.model }).catch(() => undefined);
                 }
               }}
               title="Выбор облачной или локальной модели"
             >
-              {modelChoices.length === 0 && <option value="">Нет доступных моделей</option>}
-              {modelChoices.map((c) => (
-                <option key={c.key} value={c.key}>
-                  {c.online ? "● " : "○ "}
-                  {c.label}
-                </option>
-              ))}
+              <option value="">— не выбрано —</option>
+              {localModelChoices.length > 0 && (
+                <optgroup label="🏠 Локальные (приватно)">
+                  {localModelChoices.map((c) => (
+                    <option key={c.key} value={c.key}>
+                      {c.online ? "● " : "○ "}
+                      {c.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {cloudModelChoices.length > 0 && (
+                <optgroup label="☁ Онлайн (внешний API)">
+                  {cloudModelChoices.map((c) => (
+                    <option key={c.key} value={c.key}>
+                      {c.online ? "● " : "○ "}
+                      {c.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
+            {activeModelChoice && !activeModelChoice.isLocal && (
+              <button
+                type="button"
+                className="chat-online-warn-pill"
+                onClick={() => setModal("providers")}
+                title="Внешний облачный API: данные диалога и фрагменты лекций уходят на сторонний сервер. Нажмите, чтобы переключить на локальную модель."
+              >
+                ⚠ Онлайн API · данные уходят в облако
+              </button>
+            )}
+            {activeModelChoice && activeModelChoice.isLocal && (
+              <button
+                type="button"
+                className="chat-local-pill"
+                onClick={() => setModal("providers")}
+                title="Локальная модель: данные не покидают ваш компьютер"
+              >
+                🏠 Локально
+              </button>
+            )}
             <select
               className="chat-pill-select"
               value={courseId ?? ""}
@@ -497,8 +612,14 @@ export default function ChatPage() {
               <div className="chat-welcome-head">
                 <h1>Чем займёмся сегодня?</h1>
                 <p className="muted">
-                  Агент читает все твои лекции, PDF, чаты, задачи и расписание, строит схемы и графики и сохраняет билеты/конспекты в Canvas.
+                  Учебный наставник читает ваши лекции, PDF, чаты, задачи и расписание, строит схемы и помогает разобраться в материале.
                 </p>
+                <p className="mentor-inline-note" role="note">
+                  <strong>Режим наставника:</strong> ИИ не пишет эссе, отчёты, код ДЗ и готовые ответы на билеты за студента и не
+                  выставляет оценки — только первоисточники с таймкодами <code>[S1..Sn]</code>, наводящие вопросы и проверка вашего
+                  собственного черновика.
+                </p>
+
                 {wikiStats && wikiStats.lectures_done === 0 && wikiStats.lectures_total > 0 && (
                   <div className="chat-wiki-banner">
                     <span>
@@ -530,7 +651,7 @@ export default function ChatPage() {
               </div>
             </div>
           ) : (
-            <div className="chat-messages">
+            <div className="chat-messages" ref={scrollRef} onScroll={handleChatScroll}>
               {messages.map((m, idx) => (
                 <div key={m.id || idx} className={`chat-msg chat-msg-${m.role}`}>
                   <div className="chat-msg-avatar">{m.role === "user" ? "Я" : "✦"}</div>
@@ -638,10 +759,26 @@ export default function ChatPage() {
                 </div>
               )}
               {chatError && <div className="chat-error-banner">{chatError}</div>}
+              {contextCompacted && (
+                <div className="muted small" style={{ textAlign: "center", padding: "4px 0" }}>
+                  Контекст диалога автоматически сжат, чтобы уместиться в окно модели
+                </div>
+              )}
               <div ref={bottomRef} />
             </div>
           )}
         </div>
+
+        {!stickToBottom && messages.length > 0 && (
+          <button
+            type="button"
+            className="chat-scroll-bottom-btn"
+            onClick={scrollToBottom}
+            title="Прокрутить вниз и включить автопромотку"
+          >
+            ↓ Вниз
+          </button>
+        )}
 
         {/* Нижнее поле ввода в духе Gemini */}
         <div className="chat-composer-wrap">
@@ -788,6 +925,7 @@ export default function ChatPage() {
         providers={providers}
         onClose={() => setModal(null)}
         onRefreshAll={refreshMeta}
+        onRefreshProviders={refreshProviders}
         onOpenFile={openCanvasFile}
       />
     </div>
