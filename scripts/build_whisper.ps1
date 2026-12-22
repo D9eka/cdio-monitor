@@ -22,7 +22,7 @@ $Src = Join-Path $Data "whisper.cpp"
 $Build = Join-Path $Src "build"
 $Bin = Join-Path $Data "whisper\bin"
 $Models = Join-Path $Data "whisper\models"
-$TestWav = "C:\Users\User\Desktop\Whisper\test.wav"
+$TestWav = Join-Path $Data "whisper\test.wav"
 
 function Step($text) { Write-Host "`n=== $text ===" -ForegroundColor Cyan }
 

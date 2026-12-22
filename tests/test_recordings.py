@@ -36,7 +36,7 @@ def settings(tmp_path):
     (tmp_path / "sources.yaml").write_text(
         "program: {code: x, name: x}\n"
         "courses:\n"
-        "  - {key: ctup, name: Цифровые технологии управления предприятием, short_name: ЦТУП, teacher: Баженов О.В.}\n"
+        "  - {key: ctup, name: Цифровые технологии управления предприятием, short_name: ЦТУП, teacher: Сидоров С.С.}\n"
         "  - {key: psi, name: ПСИ}\n",
         encoding="utf-8",
     )
@@ -167,7 +167,7 @@ def test_tolk_recording(factory, settings, rec):
     report = resolve(factory, settings, rec, "tolk")
     assert report.links == {"resolved": 2, "no_access": 1, "skipped": 1}
     arts = by_title(factory)
-    folder = arts["Запись Цифровые технологии управления предприятием (Баженов О.В. СБ 10:15)"]
+    folder = arts["Запись Цифровые технологии управления предприятием (Сидоров С.С. СБ 10:15)"]
     assert folder.meta_json["duration_s"] == 11354
     rec_info = folder.meta_json["recording"]
     assert rec_info["duration_s"] == 11354 and rec_info["end"] > rec_info["start"]

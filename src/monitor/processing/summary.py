@@ -18,7 +18,7 @@ from monitor.transcribe.run import transcript_of
 
 VERSION = 1
 TASK = "recording_summary"
-MAX_CHARS = 75_000  # с запасом помещается в контекст DeepSeek (64k-128k токенов)
+MAX_CHARS = 75_000  # с запасом помещается в контекст современных LLM (64k-128k токенов)
 
 
 class Chapter(BaseModel):

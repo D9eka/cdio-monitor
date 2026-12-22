@@ -95,7 +95,7 @@ class FakeMoodle:
         if function == "mod_forum_get_forum_discussions":
             return {"discussions": [{
                 "id": 31, "discussion": 30, "name": "Перенос пары", "subject": "Перенос пары",
-                "message": "<p>Пара 12.11 переносится на 14.11</p>", "userfullname": "Шолина И.И.", "userid": 9,
+                "message": "<p>Пара 12.11 переносится на 14.11</p>", "userfullname": "Петрова А.А.", "userid": 9,
                 "created": NOW - 2 * DAY, "modified": NOW - 2 * DAY, "timemodified": NOW - 2 * DAY,
             }]}
         if function == "mod_page_get_pages_by_courses":

@@ -36,7 +36,7 @@ def client(tmp_path):
                "sources": [{"type": "telegram", "name": "Чат", "chat_id": 1, "courses": ["pss"]}]}
         [chat] = apply_sources(s, SourcesFile.model_validate(cfg))
         user = ensure_owner(s, None)
-        save_items(s, chat, [RawItem("1", datetime.now(UTC), text="Запись: https://bbb-claster.urfu.ru/playback/video/x/", author="Шолина")])
+        save_items(s, chat, [RawItem("1", datetime.now(UTC), text="Запись: https://bbb-claster.urfu.ru/playback/video/x/", author="Петрова")])
         course_id = chat.course_links[0].course_id
 
         store = BlobStore(settings.blobs_dir)

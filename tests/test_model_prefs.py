@@ -33,9 +33,9 @@ def _setup(tmp_path, *, with_cloud_env: bool = True):
     settings = Settings(
         database_url=db_url,
         data_dir=tmp_path / "data",
-        llm_base_url="https://api.deepseek.com/v1" if with_cloud_env else "",
-        llm_api_key="sk-test" if with_cloud_env else "",
-        llm_model="deepseek-flash" if with_cloud_env else "",
+        llm_base_url="https://example.invalid/v1" if with_cloud_env else "",
+        llm_api_key="test-key" if with_cloud_env else "",
+        llm_model="test-model-fast" if with_cloud_env else "",
         lmstudio_url="http://127.0.0.1:1234/v1",
         ollama_url="http://127.0.0.1:11434/v1",
         nightrig_url="",
@@ -61,8 +61,8 @@ def test_is_local_provider_detection():
     assert is_local_provider("ollama", "http://127.0.0.1:11434/v1") is True
     assert is_local_provider("custom", "http://localhost:8080/v1") is True
     assert is_local_provider("custom", "http://192.168.1.15:8000/v1") is True
-    assert is_local_provider("cloud", "https://api.deepseek.com/v1") is False
-    assert is_local_provider("custom", "https://openrouter.ai/api/v1") is False
+    assert is_local_provider("cloud", "https://example.invalid/v1") is False
+    assert is_local_provider("custom", "https://remote.example.invalid/api/v1") is False
 
 
 def test_model_prefs_api_and_sources_summary(tmp_path):
@@ -75,21 +75,21 @@ def test_model_prefs_api_and_sources_summary(tmp_path):
         assert r0.status_code == 200
         d0 = r0.json()
         assert d0["processing"]["provider_id"] == "cloud"
-        assert d0["processing"]["model"] == "deepseek-flash"
+        assert d0["processing"]["model"] == "test-model-fast"
         assert d0["processing"]["is_local"] is False
 
         # Сохраняем локальную LM Studio для обработки и облако для чата
         r1 = client.put(
             "/api/agent/model-prefs",
             json={
-                "chat": {"provider_id": "cloud", "model": "deepseek-v4-pro"},
+                "chat": {"provider_id": "cloud", "model": "test-model-pro"},
                 "processing": {"provider_id": "lmstudio", "model": "qwen3-8b"},
             },
         )
         assert r1.status_code == 200
         d1 = r1.json()
         assert d1["chat"]["provider_id"] == "cloud"
-        assert d1["chat"]["model"] == "deepseek-v4-pro"
+        assert d1["chat"]["model"] == "test-model-pro"
         assert d1["chat"]["is_local"] is False
         assert d1["processing"]["provider_id"] == "lmstudio"
         assert d1["processing"]["model"] == "qwen3-8b"
@@ -229,7 +229,7 @@ def test_hide_and_restore_builtin_provider_resets_prefs(tmp_path):
         r = client.put(
             "/api/agent/model-prefs",
             json={
-                "chat": {"provider_id": "cloud", "model": "deepseek-flash"},
+                "chat": {"provider_id": "cloud", "model": "test-model-fast"},
                 "processing": {"provider_id": "ollama", "model": "qwen3:8b"},
             },
         )

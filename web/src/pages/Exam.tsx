@@ -73,9 +73,8 @@ export default function ExamPage() {
       setModelKey(defaultChatModelKey);
       return;
     }
-    const pro = modelChoices.find((m) => m.model === "deepseek-v4-pro" && m.online);
     const first = modelChoices.find((m) => m.online) ?? modelChoices[0];
-    setModelKey((pro ?? first).key);
+    setModelKey(first.key);
   }, [modelChoices, modelKey, defaultChatModelKey]);
 
   // Выбор курса из ?course=... или первого с вопросами

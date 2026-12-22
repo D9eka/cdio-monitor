@@ -48,7 +48,7 @@ def test_load_export_fields():
 
     m200 = by_id["200"]
     assert m200.text.startswith("Материалы к паре: https://disk.yandex.ru/d/AbCdEf123")
-    assert m200.author == "Анна Шолина" and m200.author_id == "11"
+    assert m200.author == "Анна Петрова" and m200.author_id == "11"
     assert m200.created_at == datetime(2026, 10, 20, 9, 15, tzinfo=UTC)
     assert m200.url == "https://t.me/c/1234567890/200"
 

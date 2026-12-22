@@ -81,7 +81,7 @@ def test_message_fields():
     client = FakeClient()
     raw = message_to_raw(_by_id(client, 203), client.chat, -1001234567890)
 
-    assert raw.author == "Анна Шолина"
+    assert raw.author == "Анна Петрова"
     assert raw.author_id == "11"
     assert raw.reply_to_external_id == "202"
     assert raw.url == "https://t.me/c/1234567890/203"

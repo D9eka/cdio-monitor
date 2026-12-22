@@ -147,7 +147,7 @@ def test_digest_builds_wiki_and_is_incremental(env, monkeypatch):
         chat = type("C", (), {"completions": FakeCompletions()})()
 
     async def fake_resolve(*args, **kwargs):
-        return FakeClient(), ProviderSpec(id="cloud", name="DeepSeek", kind="cloud", base_url="https://api.deepseek.com"), "deepseek-v4-pro"
+        return FakeClient(), ProviderSpec(id="cloud", name="Custom", kind="cloud", base_url="https://example.invalid/v1"), "test-model-pro"
 
     monkeypatch.setattr(digest, "resolve_provider", fake_resolve)
 

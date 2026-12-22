@@ -19,7 +19,7 @@ LECTURE = [
     Segment(0.0, 4.0, "Добрый день, начинаем."),
     Segment(4.5, 9.0, "Сегодня про V-модель."),
     Segment(15.0, 20.0, "После паузы новый абзац."),
-    Segment(3373.0, 3380.0, "Задание к следующей паре: эссе Кулемину до 16 октября."),
+    Segment(3373.0, 3380.0, "Задание к следующей паре: эссе Иванову до 16 октября."),
     Segment(3390.0, 3395.0, "Эссе сдать в eLearn."),  # в пределах минуты: та же метка
 ]
 
@@ -136,7 +136,7 @@ def test_transcript_is_searchable_with_time(factory, settings):
     fid = recording(factory, settings, "Пара ПСИ", "2026-11-07T07:00:00+00:00")
     transcribe_pending(factory, settings.blobs_dir, FakeEngine())
     with factory() as s:
-        [hit] = search(s, "эссе Кулемину")
+        [hit] = search(s, "эссе Иванову")
     assert (hit.type, hit.id, hit.locator["t"], hit.extra["recording_id"]) == ("transcript", fid, 3373.0, fid)
 
 
@@ -167,7 +167,7 @@ def test_parse_kontur_shapes(data):
 
 
 def test_parse_kontur_picks_longest_list():
-    data = {"speakers": [{"start": 0, "name": "Кулемин"}],
+    data = {"speakers": [{"start": 0, "name": "Иванов"}],
             "phrases": [{"start": 1, "text": "раз"}, {"start": 2, "text": "два"}, {"start": 3, "text": "три"}]}
     assert [s.text for s in parse_kontur(data)] == ["раз", "два", "три"]
 

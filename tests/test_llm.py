@@ -26,7 +26,7 @@ from monitor.transcribe.run import save_transcript
 NOW = datetime(2026, 11, 10, 9, 0, tzinfo=UTC)  # вторник, 14:00 по Екатеринбургу
 CFG = {
     "program": {"code": "x", "name": "x"},
-    "courses": [{"key": "psi", "name": "Проектирование систем", "short_name": "ПСИ", "teacher": "Кулемин Олег"},
+    "courses": [{"key": "psi", "name": "Проектирование систем", "short_name": "ПСИ", "teacher": "Иванов Олег"},
                 {"key": "ctup", "name": "Цифровые технологии", "short_name": "ЦТУП"}],
     "sources": [{"type": "telegram", "name": "Группа", "chat_id": 1},
                 {"type": "telegram", "name": "ПСИ чат", "chat_id": 2, "courses": ["psi"]}],
@@ -88,13 +88,13 @@ ESSAY = {"kind": "assignment", "course": "psi", "summary": "эссе",
 
 
 def test_post_becomes_task_with_deadline_and_checklist(factory, settings):
-    say(factory, "Группа", "+", "Кулемин просил эссе к пятнице, 3 страницы", author="Староста")
+    say(factory, "Группа", "+", "Иванов просил эссе к пятнице, 3 страницы", author="Староста")
     client = FakeClient(ESSAY)
     stats = go(factory, settings, client)
     assert (stats.done, stats.skipped_noise, stats.tasks) == (2, 1, 1)
     assert len(client.calls) == 1  # «+» отсеян без нейронки
     prompt = client.calls[0][1]["content"]
-    assert "Дата поста: 2026-11-10 14:01 (вторник)" in prompt and "psi = Проектирование систем (ПСИ), преп. Кулемин Олег" in prompt
+    assert "Дата поста: 2026-11-10 14:01 (вторник)" in prompt and "psi = Проектирование систем (ПСИ), преп. Иванов Олег" in prompt
     with factory() as s:
         task = s.scalar(select(Task))
         assert task.title == "Эссе по системному мышлению" and task.status == "open"
@@ -102,7 +102,7 @@ def test_post_becomes_task_with_deadline_and_checklist(factory, settings):
             task.deadline.replace(tzinfo=UTC) == datetime(2026, 11, 13, 18, 59, tzinfo=UTC)
         assert [c.text for c in s.scalars(select(ChecklistItem).order_by(ChecklistItem.position))] == [
             "Выбрать тему", "Написать", "Сдать в eLearn"]
-        item = s.scalar(select(Item).where(Item.text.like("Кулемин%")))
+        item = s.scalar(select(Item).where(Item.text.like("Иванов%")))
         assert item.course_id == s.scalar(select(Task.course_id))  # курс угадан
         assert item.analysis_json["course_id"] == item.course_id and item.analysis_json["kind"] == "assignment"
         event = s.scalar(select(Event).where(Event.kind == "deadline"))
@@ -110,7 +110,7 @@ def test_post_becomes_task_with_deadline_and_checklist(factory, settings):
 
 
 def test_cache_and_repeat_run_do_not_call_llm(factory, settings):
-    say(factory, "Группа", "Кулемин просил эссе к пятнице")
+    say(factory, "Группа", "Иванов просил эссе к пятнице")
     client = FakeClient(ESSAY)
     go(factory, settings, client)
     assert go(factory, settings, client).done == 0  # уже разобрано
@@ -279,7 +279,7 @@ def test_tasks_api_edit_marks_fields_and_moves_deadline(settings, tmp_path):
         api = TestClient(app)
         [task] = api.get("/api/tasks").json()
         assert task["title"].startswith("Эссе") and task["steps_total"] == 3
-        full = api.patch(f"/api/tasks/{task['id']}", json={"title": "Эссе Кулемину", "deadline": "2026-11-20T18:00:00+05:00"}).json()
+        full = api.patch(f"/api/tasks/{task['id']}", json={"title": "Эссе Иванову", "deadline": "2026-11-20T18:00:00+05:00"}).json()
         assert set(full["edited"]) == {"title", "deadline"} and full["deadline_from"] == "manual"
         step = full["steps"][0]["id"]
         assert api.patch(f"/api/steps/{step}", json={"done": True}).json()["steps_done"] == 1

@@ -39,7 +39,7 @@ def _setup(tmp_path):
             LlmRun(
                 key="run-old-1",
                 task="post",
-                model="deepseek-flash",
+                model="test-model-fast",
                 request_json=[],
                 response_json={"kind": "material"},
                 created_at=t_old,

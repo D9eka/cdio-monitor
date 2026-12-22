@@ -15,8 +15,8 @@ from monitor.updates import CourseIndex, build_cards, daily_digest, is_alert, la
 CFG = {
     "program": {"code": "x", "name": "x"},
     "courses": [
-        {"key": "psi", "name": "Практики системной инженерии", "short_name": "ПСИ", "teacher": "Кулемин А.Н."},
-        {"key": "pss", "name": "Проектирование сложных систем", "short_name": "ПСС", "teacher": "Шолина И.И."},
+        {"key": "psi", "name": "Практики системной инженерии", "short_name": "ПСИ", "teacher": "Иванов И.И."},
+        {"key": "pss", "name": "Проектирование сложных систем", "short_name": "ПСС", "teacher": "Петрова А.А."},
         {"key": "ekis", "name": "Эффективные коммуникации", "short_name": "ЭКиС", "teacher": "Киреева Н.А."},
     ],
     "sources": [{"type": "telegram", "name": "Общий", "chat_id": 1}],
@@ -47,12 +47,12 @@ def post(session, chat, *messages):
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("⏺ Сегодня пары Кулемина и Шолиной онлайн", {"psi", "pss"}),
+        ("⏺ Сегодня пары Иванова и Петровой онлайн", {"psi", "pss"}),
         ("Сегодня пары Киреевой НА полностью онлайн", {"ekis"}),
-        ("Завтра Кулемин АН только онлайн", {"psi"}),
+        ("Завтра Иванов ИИ только онлайн", {"psi"}),
         ("типо коллоквиум онлайн ?", set()),  # вопрос
-        ("Походу и Шолина онлайн, а значит и колотка не будет", set()),  # догадка, без времени
-        ("Как верифицироваться в Claude", set()),
+        ("Походу и Петрова онлайн, а значит и колотка не будет", set()),  # догадка, без времени
+        ("Как установить библиотеку", set()),
         ("Спасибо за пару", set()),
     ],
 )
@@ -73,8 +73,8 @@ def test_alert_in_course_topic_without_names(db):
 def test_teacher_recognized_in_any_case(db):
     session, _ = db
     index = CourseIndex(list(session.scalars(select(Course))))
-    assert index.teacher_course("Шолина Ирина") == course(session, "pss").id
-    assert index.teacher_course("Иван Студент") is None
+    assert index.teacher_course("Петрова Анна") == course(session, "pss").id
+    assert index.teacher_course("Алексей Студент") is None
 
 
 # --- карточки ---
@@ -83,9 +83,9 @@ def test_teacher_recognized_in_any_case(db):
 def test_chat_cards_only_alerts_and_teachers(db):
     session, chat = db
     post(session, chat,
-         ("Сегодня пары Кулемина и Шолиной онлайн", NOW - timedelta(hours=3), "Староста"),
-         ("Как верифицироваться в Claude?", NOW - timedelta(hours=2), "Студент"),
-         ("Материалы к семинару в папке", NOW - timedelta(hours=1), "Шолина И."))
+         ("Сегодня пары Иванова и Петровой онлайн", NOW - timedelta(hours=3), "Староста"),
+         ("Как установить библиотеку?", NOW - timedelta(hours=2), "Студент"),
+         ("Материалы к семинару в папке", NOW - timedelta(hours=1), "Петрова А."))
     cards = build_cards(session, NOW - timedelta(days=1), NOW)
     assert [c["kind"] for c in cards] == ["teacher_message", "alert"]
     assert {c["short"] for c in cards[1]["courses"]} == {"ПСИ", "ПСС"}
@@ -164,7 +164,7 @@ def test_latest_teacher_action_per_course(db):
     session, chat = db
     pss = course(session, "pss").id
     _recording(session, pss, start=NOW - timedelta(days=4), downloaded_at=NOW)
-    post(session, chat, ("Слайды выложу вечером", NOW - timedelta(hours=1), "Шолина И.И."))
+    post(session, chat, ("Слайды выложу вечером", NOW - timedelta(hours=1), "Петрова А.А."))
     [latest] = latest_teacher_actions(session, NOW)
     assert latest["kind"] == "teacher_message" and latest["course"]["short"] == "ПСС"
 
@@ -180,7 +180,7 @@ def test_yadisk_file_from_chat_is_not_teacher_action(db):
 
 def test_archived_course_is_not_in_news(db):
     session, chat = db
-    post(session, chat, ("Материалы к семинару в папке", NOW - timedelta(hours=1), "Шолина И."))
+    post(session, chat, ("Материалы к семинару в папке", NOW - timedelta(hours=1), "Петрова А."))
     course(session, "pss").status_manual = "archive"
     session.flush()
     assert build_cards(session, NOW - timedelta(days=1), NOW) == []
@@ -197,7 +197,7 @@ def test_manual_status_survives_config(db):
 
 def test_daily_digest_paging(db):
     session, chat = db
-    post(session, chat, *[(f"Сегодня пары Кулемина онлайн #{d}", NOW - timedelta(days=d), "Староста") for d in range(6)])
+    post(session, chat, *[(f"Сегодня пары Иванова онлайн #{d}", NOW - timedelta(days=d), "Староста") for d in range(6)])
     first = daily_digest(session, NOW.date() + timedelta(days=1), days=4)
     assert [d["count"] for d in first["days"]] == [1, 1, 1, 1]
     assert first["next_before"] == first["days"][-1]["day"]

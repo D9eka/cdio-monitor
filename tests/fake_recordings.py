@@ -29,7 +29,7 @@ class FakeRecordings:
         self.tolk = {
             "XnKvD9clQu6lgqKi7ses": {
                 "id": "XnKvD9clQu6lgqKi7ses",
-                "title": "Запись Цифровые технологии управления предприятием (Баженов О.В. СБ 10:15)",
+                "title": "Запись Цифровые технологии управления предприятием (Сидоров С.С. СБ 10:15)",
                 "createdDate": "2026-09-05T05:15:02.614Z",
                 "duration": 11354,
                 "status": "complete",

@@ -6,14 +6,14 @@
       "date": "2026-09-01T07:00:00+00:00",
       "message": "Старое сообщение до окна истории",
       "sender_id": 11,
-      "sender": {"first_name": "Анна", "last_name": "Шолина"}
+      "sender": {"first_name": "Анна", "last_name": "Петрова"}
     },
     {
       "id": 200,
       "date": "2026-10-20T09:15:00+00:00",
       "message": "Материалы к паре: https://disk.yandex.ru/d/AbCdEf123, запись тут (https://bbb.urfu.ru/playback/presentation/2.3/abc).",
       "sender_id": 11,
-      "sender": {"first_name": "Анна", "last_name": "Шолина"}
+      "sender": {"first_name": "Анна", "last_name": "Петрова"}
     },
     {
       "id": 201,
@@ -21,7 +21,7 @@
       "message": null,
       "action": {"type": "pin"},
       "sender_id": 11,
-      "sender": {"first_name": "Анна", "last_name": "Шолина"}
+      "sender": {"first_name": "Анна", "last_name": "Петрова"}
     },
     {
       "id": 202,
@@ -36,7 +36,7 @@
       "date": "2026-10-20T09:35:00+00:00",
       "message": "Вот методичка",
       "sender_id": 11,
-      "sender": {"first_name": "Анна", "last_name": "Шолина"},
+      "sender": {"first_name": "Анна", "last_name": "Петрова"},
       "reply_to_msg_id": 202,
       "entities": [{"url": "https://elearn.urfu.ru/mod/resource/view.php?id=42"}],
       "media": {"document": true, "file": {"name": "Эссе — требования.pdf", "mime_type": "application/pdf", "size": 524288}}
@@ -54,7 +54,7 @@
       "date": "2026-10-22T08:00:00+00:00",
       "message": "Голосовое с объяснением задания",
       "sender_id": 11,
-      "sender": {"first_name": "Анна", "last_name": "Шолина"},
+      "sender": {"first_name": "Анна", "last_name": "Петрова"},
       "media": {"voice": true, "document": true, "file": {"name": null, "mime_type": "audio/ogg", "size": 40960, "duration": 37}}
     }
   ]

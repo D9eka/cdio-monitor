@@ -484,7 +484,7 @@ function LlmSummaryCard({
       )}
       {summary.configured && !summary.is_local && (
         <p className="small warn">
-          ⚠ Для обработки данных сейчас выбрана внешняя онлайн-модель: тексты постов и расшифровок уходят в облачный API.{" "}
+          ⚠ Для обработки данных сейчас выбран внешний сервер: тексты постов и расшифровок отправляются на указанный адрес.{" "}
           {steward && (
             <button type="button" className="link small" onClick={() => setModelsOpen(true)}>
               Переключить на локальную →

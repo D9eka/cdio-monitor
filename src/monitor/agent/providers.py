@@ -1,7 +1,7 @@
-"""Мульти-провайдер LLM для ИИ-агента: облако (DeepSeek и др.), LM Studio, Ollama и кастомные OpenAI API.
+"""Мульти-провайдер LLM для ИИ-агента: LM Studio, Ollama и пользовательские OpenAI-совместимые API.
 
 - Автоматически обнаруживает модели на локальных серверах (LM Studio /v1/models, Ollama /api/tags)
-  и на облачном API (/models).
+  и на пользовательских OpenAI-совместимых API (/models).
 - Пользовательские провайдеры хранятся в data/agent/providers.json и правятся прямо с сайта.
 - Поддерживает переключение модели и провайдера на лету для чата и для «переваривания» базы знаний.
 """
@@ -195,13 +195,13 @@ def builtin_providers(settings: Settings) -> list[ProviderSpec]:
     if settings.llm_api_key and (settings.llm_base_url or settings.llm_model):
         default_m = settings.chat_llm_model or settings.llm_model or ""
         thinking = settings.chat_llm_thinking if settings.chat_llm_thinking is not None else settings.llm_thinking
-        name = "DeepSeek" if (settings.llm_base_url or "").lower().find("deepseek") >= 0 else "Облако (.env)"
+        name = "Пользовательский (.env)"
         items.append(
             ProviderSpec(
                 id="cloud",
                 name=name,
                 kind="cloud",
-                base_url=(settings.llm_base_url or "https://api.openai.com/v1").rstrip("/"),
+                base_url=(settings.llm_base_url or "http://127.0.0.1:1234/v1").rstrip("/"),
                 api_key=settings.llm_api_key,
                 default_model=default_m,
                 supports_tools=True,
@@ -302,7 +302,7 @@ async def _probe_one(spec: ProviderSpec, http: httpx.AsyncClient) -> ProviderSpe
             if emb_found:
                 spec.embedding_models = emb_found
             if found:
-                # Сохраняем приоритет: если есть deepseek-v4-pro и chat_llm_model не задана явно — ставим первой
+                # Сохраняем приоритет: если задана chat_llm_model — ставим её первой
                 merged = list(dict.fromkeys(found + spec.models))
                 spec.models = merged
                 if not spec.default_model:
@@ -459,10 +459,10 @@ async def discover_providers(settings: Settings, probe: bool = True) -> list[Pro
                     s.models = list(dict.fromkeys(orig_models + s.models))
                     if not s.default_model:
                         s.default_model = orig_default
-    # Для DeepSeek предпочитаем deepseek-v4-pro в чате и переваривании, если явно не переопределено
+    # Используем модель из настроек, если задана явно
     for s in specs:
-        if s.id == "cloud" and not settings.chat_llm_model and "deepseek-v4-pro" in s.models:
-            s.default_model = "deepseek-v4-pro"
+        if s.id == "cloud" and settings.chat_llm_model and settings.chat_llm_model in s.models:
+            s.default_model = settings.chat_llm_model
     return specs
 
 
@@ -548,11 +548,11 @@ def resolve_processing_endpoint(settings: Settings) -> dict[str, Any] | None:
                     "thinking": spec.thinking,
                 }
         # Если пользователь явно сохранил провайдера, но его сейчас нет (например, слот NightRig остановлен) —
-        # НЕ откатываемся молча на облачный DeepSeek из .env.
+        # НЕ откатываемся молча на другой провайдер из .env.
         return None
     if settings.llm_api_key and settings.llm_model:
         base_url = (settings.llm_base_url or "").rstrip("/")
-        name = "DeepSeek" if "deepseek" in base_url.lower() else "Облако (.env)"
+        name = "Пользовательский (.env)"
         return {
             "provider_id": "cloud",
             "provider_name": name,
@@ -650,7 +650,7 @@ async def resolve_provider(
                 chosen = nr
                 model = nr.default_model or nr.models[0]
     else:
-        # Сначала облачный провайдер (если настроен), иначе первый живой локальный (LM Studio / Ollama)
+        # Сначала пользовательский провайдер из .env (если настроен), иначе первый живой локальный (LM Studio / Ollama)
         chosen = next((s for s in specs if s.id == "cloud" and s.enabled), None)
         if chosen is None:
             chosen = next((s for s in specs if s.online and s.models), None)
@@ -661,10 +661,7 @@ async def resolve_provider(
 
     resolved_model = (model or "").strip()
     if not resolved_model:
-        if prefer_pro and chosen.id == "cloud" and "deepseek-v4-pro" in chosen.models and not settings.chat_llm_model:
-            resolved_model = "deepseek-v4-pro"
-        else:
-            resolved_model = chosen.default_model or (chosen.models[0] if chosen.models else "")
+        resolved_model = chosen.default_model or (chosen.models[0] if chosen.models else "")
     if not resolved_model:
         raise ProviderError(
             f"У провайдера «{chosen.name}» не найдена модель. Загрузите модель в {chosen.name} или укажите её имя."

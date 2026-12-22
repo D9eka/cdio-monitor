@@ -88,7 +88,7 @@ export function ModelsSettingsModal({ open, onClose, onSaved }: { open: boolean;
           </button>
         </div>
         {loading && providers.length === 0 ? (
-          <p className="muted small">Ищу локальные и облачные модели…</p>
+          <p className="muted small">Ищу доступные модели…</p>
         ) : (
           <ProvidersPanel
             providers={providers}
@@ -570,7 +570,7 @@ export function ProvidersPanel({ providers, onSaved }: { providers: AgentProvide
         </optgroup>
       )}
       {cloudChoices.length > 0 && (
-        <optgroup label="☁ Онлайн / облачные (внешний API — осторожно с приватностью)">
+        <optgroup label="Пользовательские серверы (внешний API)">
           {cloudChoices.map((c) => (
             <option key={c.key} value={c.key}>
               {c.label}
@@ -655,10 +655,10 @@ export function ProvidersPanel({ providers, onSaved }: { providers: AgentProvide
       {/* Дисклеймер о рисках приватности при выборе онлайн-модели */}
       {anyCloudSelected ? (
         <div className="models-privacy-warn" role="alert">
-          <div className="models-privacy-title">⚠ Осторожно: выбрана внешняя онлайн-модель (облачный API)</div>
+          <div className="models-privacy-title">⚠ Внимание: выбран внешний OpenAI-совместимый сервер</div>
           <p>
-            При использовании облачной модели тексты учебных чатов, расшифровки лекций преподавателей, файлы курсов и ваши
-            черновики отправляются на сторонние серверы и расходуют баланс внешнего API.
+            При использовании внешнего адреса тексты учебных чатов, расшифровки лекций преподавателей, файлы курсов и ваши
+            черновики отправляются на указанный сервер.
             {localChoices.length > 0
               ? " Для полной приватности переключитесь на локальную модель в списке выше."
               : " Чтобы данные не покидали компьютер, запустите локальную модель и обновите список."}
@@ -671,7 +671,7 @@ export function ProvidersPanel({ providers, onSaved }: { providers: AgentProvide
         </div>
       ) : (
         <p className="muted small" style={{ margin: 0 }}>
-          Модели не выбраны — выберите локальный или облачный вариант выше (применится сразу).
+          Модели не выбраны — выберите вариант выше (применится сразу).
         </p>
       )}
 
@@ -775,15 +775,15 @@ export function ProvidersPanel({ providers, onSaved }: { providers: AgentProvide
 
       {/* Блок 3: Добавление своего OpenAI-совместимого провайдера (свёрнуто по умолчанию) */}
       <details className="provider-add-details">
-        <summary>＋ Добавить OpenAI-совместимый провайдер (vLLM / OpenRouter / llama.cpp / другой локальный)</summary>
+        <summary>＋ Добавить OpenAI-совместимый провайдер (vLLM / llama.cpp / другой сервер)</summary>
         <div className="provider-add-grid">
           <label>
             <span>ID (латиница)</span>
-            <input placeholder="openrouter" value={newId} onChange={(e) => setNewId(e.target.value)} />
+            <input placeholder="llamacpp" value={newId} onChange={(e) => setNewId(e.target.value)} />
           </label>
           <label>
             <span>Название</span>
-            <input placeholder="OpenRouter" value={newName} onChange={(e) => setNewName(e.target.value)} />
+            <input placeholder="llama.cpp" value={newName} onChange={(e) => setNewName(e.target.value)} />
           </label>
           <label>
             <span>Base URL</span>

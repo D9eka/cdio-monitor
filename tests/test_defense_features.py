@@ -31,7 +31,7 @@ def _seed_wiki(settings: Settings) -> None:
 
     (kdir / "courses" / "pss" / "overview.md").write_text(
         "# Проектирование сложных систем (ПСС)\n"
-        "- ID курса: `1` | Преподаватель: Шолина И.И. | Статус: `active`\n\n"
+        "- ID курса: `1` | Преподаватель: Петрова А.А. | Статус: `active`\n\n"
         "## Обзор\nКурс по системной инженерии.\n\n"
         "## Ключевые темы\n- Системный подход\n- Требования\n- Верификация и валидация\n\n"
         "## На что обратить внимание к зачёту/экзамену\n"
@@ -52,7 +52,7 @@ def _seed_wiki(settings: Settings) -> None:
 
     (kdir / "courses" / "psi" / "overview.md").write_text(
         "# Практики системной инженерии (ПСИ)\n"
-        "- ID курса: `2` | Преподаватель: Кулемин А.Н. | Статус: `active`\n\n"
+        "- ID курса: `2` | Преподаватель: Иванов И.И. | Статус: `active`\n\n"
         "## Обзор\nПрактики СИ.\n\n"
         "## Ключевые темы\n- Целевая система\n",
         encoding="utf-8",
@@ -92,16 +92,16 @@ def env(tmp_path):
         prog = Program(code="cdio", name="CDIO SE")
         s.add(prog)
         s.flush()
-        c1 = Course(id=1, program_id=prog.id, key="pss", name="Проектирование сложных систем", short_name="ПСС", teacher="Шолина И.И.", status="active")
-        c2 = Course(id=2, program_id=prog.id, key="psi", name="Практики системной инженерии", short_name="ПСИ", teacher="Кулемин А.Н.", status="active")
+        c1 = Course(id=1, program_id=prog.id, key="pss", name="Проектирование сложных систем", short_name="ПСС", teacher="Петрова А.А.", status="active")
+        c2 = Course(id=2, program_id=prog.id, key="psi", name="Практики системной инженерии", short_name="ПСИ", teacher="Иванов И.И.", status="active")
         s.add_all([c1, c2])
         s.flush()
 
         src_bad = Source(user_id=u.id, type="lk", name="ЛК УрФУ", last_status="auth_expired", last_synced_at=now - timedelta(days=10))
         s.add(src_bad)
 
-        # Задача без дедлайна и деталей (кейс «Эссе Кулемину»)
-        t1 = Task(user_id=u.id, course_id=c2.id, title="Эссе Кулемину", description="Коротко", status="open", meta_json={"origin": "llm"})
+        # Задача без дедлайна и деталей (кейс «Эссе Иванову»)
+        t1 = Task(user_id=u.id, course_id=c2.id, title="Эссе Иванову", description="Коротко", status="open", meta_json={"origin": "llm"})
         t2 = Task(user_id=u.id, course_id=c1.id, title="Возможно задание", description="Проверить чек-лист", status="maybe", confidence=0.6, meta_json={"origin": "llm"})
         s.add_all([t1, t2])
 
@@ -177,7 +177,7 @@ def test_gap_detector_finds_all_categories(env):
     assert g["summary"]["unverified_tasks"] == 1
     assert g["summary"]["stale_sources"] == 1
     titles = [t["title"] for t in g["incomplete_tasks"]]
-    assert "Эссе Кулемину" in titles
+    assert "Эссе Иванову" in titles
 
 
 def test_homework_audit_endpoint(env, monkeypatch):

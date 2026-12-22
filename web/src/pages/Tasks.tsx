@@ -540,9 +540,8 @@ function HomeworkAuditPanel({ task }: { task: TaskFull }) {
 
   useEffect(() => {
     if (modelKey || !modelChoices.length) return;
-    const pro = modelChoices.find((m) => m.model === "deepseek-v4-pro" && m.online);
     const first = modelChoices.find((m) => m.online) ?? modelChoices[0];
-    setModelKey((pro ?? first).key);
+    setModelKey(first.key);
   }, [modelChoices, modelKey]);
 
   const runAudit = async (e: React.FormEvent) => {

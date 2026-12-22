@@ -1047,7 +1047,7 @@ def web(port: int = typer.Option(8000, help="Порт"), open_browser: bool = ty
     uvicorn.run(web_app, host=HOST, port=port, log_level="warning")
 
 
-agent_app = typer.Typer(help="ИИ-агент: переваривание базы знаний (Wiki) и локальные/облачные модели", no_args_is_help=True)
+agent_app = typer.Typer(help="ИИ-агент: переваривание базы знаний (Wiki) и локальные модели", no_args_is_help=True)
 app.add_typer(agent_app, name="agent")
 
 
@@ -1055,7 +1055,7 @@ app.add_typer(agent_app, name="agent")
 def agent_digest(
     course: str | None = typer.Option(None, help="Ключ или ID одного курса (пусто — все активные курсы)"),
     provider: str | None = typer.Option(None, help="Провайдер LLM: cloud, lmstudio, ollama или имя из providers.json"),
-    model: str | None = typer.Option(None, help="Имя модели (например deepseek-v4-pro или skaz-gm)"),
+    model: str | None = typer.Option(None, help="Имя модели (из LM Studio / Ollama / .env)"),
     force: bool = typer.Option(False, "--force", help="Пересобрать даже уже переваренные лекции и курсы"),
 ) -> None:
     """«Переварить» курсы, расшифровки лекций и материалы в структурированную Wiki (data/agent/knowledge/)."""
@@ -1102,7 +1102,7 @@ def agent_embed(
 
 @agent_app.command("providers")
 def agent_providers() -> None:
-    """Показать обнаруженные облачные и локальные LLM-провайдеры (DeepSeek, LM Studio, Ollama)."""
+    """Показать обнаруженные локальные и пользовательские LLM-провайдеры (LM Studio, Ollama и др.)."""
     from monitor.agent.providers import discover_providers
 
     specs = asyncio.run(discover_providers(get_settings(), probe=True))

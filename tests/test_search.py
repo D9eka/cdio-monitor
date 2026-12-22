@@ -63,7 +63,7 @@ def test_finds_other_word_forms_with_page_and_snippet(db):
 def test_messages_and_assignment_versions(db):
     session, chat = db
     now = datetime.now(UTC)
-    save_items(session, chat, [RawItem("1", now - timedelta(days=1), text="Эссе Кулемину до пятницы"),
+    save_items(session, chat, [RawItem("1", now - timedelta(days=1), text="Эссе Иванову до пятницы"),
                                RawItem("2", now, text="Кто сдал эссе?")])
     index_items(session)
     hits = search(session, "эссе")

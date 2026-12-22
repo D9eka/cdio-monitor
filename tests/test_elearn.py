@@ -257,7 +257,7 @@ def test_items(factory, settings, moodle):
         assert "Написать эссе" in essay.text and "<p>" not in essay.text
         assert essay.thread_id == "mod:12"
         assert s.get(Course, essay.course_id).key == "pss"
-        assert items["post"].author == "Шолина И.И."
+        assert items["post"].author == "Петрова А.А."
         assert "- V-модель" in items["page"].text
         kinds = dict(s.execute(select(Link.url, Link.kind)).all())
         assert kinds["https://disk.yandex.ru/d/ESSAY"] == "yadisk"  # ссылка из HTML описания задания

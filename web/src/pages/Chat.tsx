@@ -139,7 +139,7 @@ export default function ChatPage() {
     }
   }, [modal]);
 
-  // Выбор последней запомненной модели (localStorage / model_prefs.chat). Если пропала — «не выбрано» (без авто-отката на DeepSeek)
+  // Выбор последней запомненной модели (localStorage / model_prefs.chat). Если пропала — «не выбрано»
   useEffect(() => {
     if (!modelChoices.length) return;
     let last = "";
@@ -520,7 +520,7 @@ export default function ChatPage() {
                   api.patchChatThread(activeId, { provider_id: found.providerId, model: found.model }).catch(() => undefined);
                 }
               }}
-              title="Выбор облачной или локальной модели"
+              title="Выбор модели"
             >
               <option value="">— не выбрано —</option>
               {localModelChoices.length > 0 && (
@@ -534,7 +534,7 @@ export default function ChatPage() {
                 </optgroup>
               )}
               {cloudModelChoices.length > 0 && (
-                <optgroup label="☁ Онлайн (внешний API)">
+                <optgroup label="Пользовательские серверы (внешний API)">
                   {cloudModelChoices.map((c) => (
                     <option key={c.key} value={c.key}>
                       {c.online ? "● " : "○ "}
@@ -549,9 +549,9 @@ export default function ChatPage() {
                 type="button"
                 className="chat-online-warn-pill"
                 onClick={() => setModal("providers")}
-                title="Внешний облачный API: данные диалога и фрагменты лекций уходят на сторонний сервер. Нажмите, чтобы переключить на локальную модель."
+                title="Внешний сервер API: данные диалога и фрагменты лекций отправляются на указанный адрес. Нажмите, чтобы переключить на локальную модель."
               >
-                ⚠ Онлайн API · данные уходят в облако
+                ⚠ Внешний API
               </button>
             )}
             {activeModelChoice && activeModelChoice.isLocal && (

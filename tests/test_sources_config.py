@@ -71,19 +71,19 @@ def test_course_rename_keeps_row(session):
 @pytest.mark.parametrize(
     ("title", "key"),
     [
-        ("[ЦТУП] Баженов О.В.", "ctup"),
-        ("[ПСС] Шолина И.И.", "pss"),
+        ("[ЦТУП] Сидоров С.С.", "ctup"),
+        ("[ПСС] Петрова А.А.", "pss"),
         ("[ПОУЖЦ] Неизвестно", "pouzhc"),
-        ("[ПСИ | ПОУЖЦ] Кулемин А.Н.", None),  # два курса — решает человек
+        ("[ПСИ | ПОУЖЦ] Иванов И.И.", None),  # два курса — решает человек
         ("Садыков: материалы", "pouzhc"),  # по фамилии преподавателя
         ("Важное", None),
     ],
 )
 def test_guess_course(title, key):
     courses = [
-        CourseCfg(key="ctup", name="Цифровые технологии управления предприятием", short_name="ЦТУП", teacher="Баженов О.В."),
-        CourseCfg(key="pss", name="Проектирование сложных систем", short_name="ПСС", teacher="Шолина И.И."),
-        CourseCfg(key="psi", name="Практики системной инженерии", short_name="ПСИ", teacher="Кулемин А.Н."),
+        CourseCfg(key="ctup", name="Цифровые технологии управления предприятием", short_name="ЦТУП", teacher="Сидоров С.С."),
+        CourseCfg(key="pss", name="Проектирование сложных систем", short_name="ПСС", teacher="Петрова А.А."),
+        CourseCfg(key="psi", name="Практики системной инженерии", short_name="ПСИ", teacher="Иванов И.И."),
         CourseCfg(key="pouzhc", name="ПО для управления ЖЦ", short_name="ПОУЖЦ", teacher="Садыков Фагим"),
     ]
     found = guess_course(title, courses)

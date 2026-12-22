@@ -9,7 +9,7 @@
 - courses/<key>/glossary.md             — глоссарий терминов именно этого курса
 - glossary_conflicts.md                 — расхождения определений общих терминов между курсами
 
-Поддерживает любую модель (DeepSeek deepseek-v4-pro / deepseek-flash / локальная LM Studio / Ollama).
+Поддерживает любую OpenAI-совместимую модель (LM Studio / Ollama / vLLM / llama.cpp).
 """
 
 from __future__ import annotations

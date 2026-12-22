@@ -3,7 +3,7 @@
 Важно для SQLite:
 - Во время ожидания ответа LLM транзакция БД не держится открытой (иначе фоновый планировщик
   ловит «database is locked»).
-- Если модель поддерживает нативные `tools` (DeepSeek, Qwen3, Gemma 4) — работает полноценный
+- Если модель поддерживает нативные `tools` (Qwen3, Gemma 4 и др.) — работает полноценный
   многошаговый агентский цикл.
 - Если локальная модель НЕ поддерживает `tools` (например `capabilities: ['completion']`) —
   включается умный режим **Авто-RAG**: бэкенд сам собирает реальный контекст из Wiki,
@@ -238,7 +238,7 @@ SCHEDULE_RE = re.compile(r"(расписан|пар[аыуе]|завтра|се�
 
 
 class ThinkStreamSplitter:
-    """Потоковый парсер тегов <think>...</think> (для Qwen3 / DeepSeek-R1 в LM Studio и Ollama)."""
+    """Потоковый парсер тегов <think>...</think> (для reasoning-моделей в LM Studio и Ollama)."""
 
     OPEN_TAG = "<think>"
     CLOSE_TAG = "</think>"

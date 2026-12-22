@@ -1,6 +1,6 @@
 """MCP-клиент (Model Context Protocol) для ИИ-агента.
 
-Подключает внешние MCP-серверы из data/agent/mcp.json (формат совместим с Claude Desktop / Cursor):
+Подключает внешние MCP-серверы из data/agent/mcp.json:
 - transport = "stdio": локальная команда (command + args + env)
 - transport = "streamable-http" или "sse": удалённый или локальный HTTP MCP-сервер (url + headers)
 

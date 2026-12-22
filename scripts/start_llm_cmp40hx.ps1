@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Запуск локальной LLM (google/gemma-4-12b-qat на NVIDIA CMP 40HX, порт 1234) через оркестратор NightRig (C:\Users\User\Desktop\SLOP).
+  Запуск локальной LLM (google/gemma-4-12b-qat на NVIDIA CMP 40HX, порт 1234) через оркестратор NightRig.
   Использует готовый пресет `cdio-monitor` (--cache-ram 0 --no-cache-idle-slots, CUDA12, watchdog).
 
 .EXAMPLE
@@ -8,7 +8,7 @@
   .\scripts\start_llm_cmp40hx.ps1 -Stop
 #>
 param(
-    [string]$SlopDir = "C:\Users\User\Desktop\SLOP",
+    [string]$SlopDir = $env:NIGHTRIG_DIR,
     [string]$PresetId = "cdio-monitor",
     [int]$NightRigPort = 8787,
     [int]$LlmPort = 1234,
@@ -36,8 +36,8 @@ if ($Stop) {
     exit 0
 }
 
-if (-not (Test-Path $SlopDir)) {
-    throw "Не найдена папка NightRig (SLOP): $SlopDir"
+if (-not $SlopDir -or -not (Test-Path $SlopDir)) {
+    throw "Не задана или не найдена папка NightRig (передайте -SlopDir или задайте переменную среды NIGHTRIG_DIR): $SlopDir"
 }
 
 # Выгружаем LM Studio server, если он держит порт 1234

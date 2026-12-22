@@ -10,7 +10,7 @@ courses:
   # short_name и aliases — как курс называют в чатах; по ним угадываются темы.
   - key: cdio
     name: "CDIO"
-    teacher: "Шолина"
+    teacher: "Петрова"
   - key: ontology
     name: "Инженерная онтология и эпистемология"
     short_name: "ИОиЭ"

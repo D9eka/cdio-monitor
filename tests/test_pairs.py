@@ -17,8 +17,8 @@ from monitor.sources_config import SourcesFile, apply_sources, ensure_owner
 CFG = {
     "program": {"code": "x", "name": "x"},
     "courses": [
-        {"key": "psi", "name": "Практики системной инженерии", "short_name": "ПСИ", "teacher": "Кулемин А.Н."},
-        {"key": "pss", "name": "Проектирование сложных систем", "short_name": "ПСС", "teacher": "Шолина И.И."},
+        {"key": "psi", "name": "Практики системной инженерии", "short_name": "ПСИ", "teacher": "Иванов И.И."},
+        {"key": "pss", "name": "Проектирование сложных систем", "short_name": "ПСС", "teacher": "Петрова А.А."},
     ],
     "sources": [{"type": "telegram", "name": "Общий", "chat_id": 1}],
 }
@@ -187,7 +187,7 @@ def test_past_pair_summary_has_news_of_that_day(db):
     start = NOW - timedelta(days=1)
     pair(session, user, start)
     save_items(session, chat, [RawItem("t1", start + timedelta(hours=2), text="Задание к следующей паре в eLearn",
-                                       author="Кулемин А.Н.")])
+                                       author="Иванов И.И.")])
     cal = Calendar(session, user, start - timedelta(hours=1), NOW)
     summary = cal.pair(cal.pairs[0], NOW, details=True)["summary"]
     assert [c["kind"] for c in summary] == ["teacher_message"]

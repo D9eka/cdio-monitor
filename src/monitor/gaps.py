@@ -1,4 +1,4 @@
-"""Детектор пробелов и рисков (реализация проверочного кейса «эссе Кулемину» из docs/CONCEPT.md).
+"""Детектор пробелов и рисков (реализация проверочного кейса «эссе Иванову» из концепции проекта).
 
 Детерминированный анализатор без вызовов LLM:
 1. incomplete_tasks — задания активных курсов без дедлайна или без подробного описания/источника;
@@ -37,7 +37,7 @@ def detect_gaps(session: Session, *, recording_days: int = 28, stale_days: int =
     courses = {c.id: c for c in session.scalars(select(Course))}
     hidden_course_ids = {c.id for c in courses.values() if c.current_status != "active"}
 
-    # 1. Задания без срока или без деталей (кейс «эссе Кулемину»)
+    # 1. Задания без срока или без деталей (кейс «эссе Иванову»)
     tasks = list(
         session.scalars(
             select(Task)

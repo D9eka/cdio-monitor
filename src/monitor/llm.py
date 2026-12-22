@@ -1,4 +1,4 @@
-"""Нейронка через OpenAI-совместимый API (DeepSeek и другие): LLM_BASE_URL, LLM_API_KEY, LLM_MODEL в .env.
+"""Нейронка через OpenAI-совместимый API: LLM_BASE_URL, LLM_API_KEY, LLM_MODEL в .env.
 
 - Ответ строго JSON и проверяется pydantic-схемой. Не по схеме — одна повторная попытка с текстом ошибки.
 - Каждый вызов записывается в llm_runs: вход, ответ, токены. Тот же вход второй раз не отправляется,
@@ -179,7 +179,7 @@ class Llm:
         if u is not None:
             usage["prompt_tokens"] += u.prompt_tokens or 0
             usage["completion_tokens"] += u.completion_tokens or 0
-            # DeepSeek: prompt_cache_hit_tokens; OpenAI: prompt_tokens_details.cached_tokens
+            # prompt_cache_hit_tokens или OpenAI-совместимый prompt_tokens_details.cached_tokens
             details = getattr(u, "prompt_tokens_details", None)
             usage["cached_tokens"] += (getattr(u, "prompt_cache_hit_tokens", None)
                                        or (getattr(details, "cached_tokens", None) if details else None) or 0)

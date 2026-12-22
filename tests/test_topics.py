@@ -37,7 +37,7 @@ def courses_by_item(session):
 
 def test_export_threads_and_replies():
     chat = load_export(FORUM)
-    assert chat.topics == {2: "Важное", 24: "[ПСС] Шолина", 29: "[ЦТУП] Баженов О.В."}  # с учётом переименования
+    assert chat.topics == {2: "Важное", 24: "[ПСС] Петрова", 29: "[ЦТУП] Сидоров С.С."}  # с учётом переименования
 
     by_id = {i.external_id: i for i in chat.items}
     assert by_id["40"].thread_id is None  # общая лента

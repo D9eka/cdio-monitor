@@ -30,9 +30,9 @@ def env(tmp_path):
     settings = Settings(
         _env_file=None,
         data_dir=tmp_path / "data",
-        llm_base_url="https://api.deepseek.com",
-        llm_api_key="sk-test",
-        llm_model="deepseek-flash",
+        llm_base_url="https://example.invalid/v1",
+        llm_api_key="test-key",
+        llm_model="test-model-fast",
     )
     with factory() as s:
         owner = ensure_owner(s, None)
@@ -40,7 +40,7 @@ def env(tmp_path):
         prog = Program(code="se", name="СИ")
         s.add(prog)
         s.flush()
-        c = Course(program_id=prog.id, key="psi", name="Практики системной инженерии", short_name="ПСИ", teacher="Кулемин")
+        c = Course(program_id=prog.id, key="psi", name="Практики системной инженерии", short_name="ПСИ", teacher="Иванов")
         s.add(c)
         s.flush()
         rec = Artifact(
@@ -197,7 +197,7 @@ def test_chat_api_crud_and_sse_tool_loop(env):
             return gen()
 
     fake_client = type("Client", (), {"chat": type("Chat", (), {"completions": FakeCompletions()})()})()
-    fake_spec = ProviderSpec(id="cloud", name="DeepSeek", kind="cloud", base_url="https://api.deepseek.com")
+    fake_spec = ProviderSpec(id="cloud", name="Custom", kind="cloud", base_url="https://example.invalid/v1")
 
     def session_override():
         with factory() as s:
@@ -205,7 +205,7 @@ def test_chat_api_crud_and_sse_tool_loop(env):
 
     app.dependency_overrides[deps.get_session] = session_override
     app.dependency_overrides[deps.settings] = lambda: settings
-    app.state.chat_client_override = (fake_client, fake_spec, "deepseek-v4-pro")
+    app.state.chat_client_override = (fake_client, fake_spec, "test-model-pro")
 
     try:
         client = TestClient(app)
